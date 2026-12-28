@@ -24,42 +24,68 @@ pub(super) fn configured_workspace(
 }
 
 #[gpui::test]
-fn about_updates_disabled_even_with_saved_opt_in(cx: &mut TestAppContext) {
+fn about_updates_manual_check_and_saved_opt_in(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let store = alula_platform::SettingsStore::new(dir.path().join("settings.json"));
-    for enabled in [false, true] {
-        fs::write(
-            store.path(),
-            if enabled {
-                r#"{"auto_check_updates":true}"#
-            } else {
-                "{}"
-            },
+    let (view, win) = configured_workspace(cx, store.clone());
+    win.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    win.run_until_parked();
+    assert!(win.debug_bounds("update-notice").is_none());
+    win.simulate_keystrokes("cmd-,");
+    click(win, "settings-about");
+    click(win, "copy-build");
+    win.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            concat!("Alula ", env!("CARGO_PKG_VERSION"))
         )
-        .unwrap();
-        let (view, win) = configured_workspace(cx, store.clone());
-        win.simulate_keystrokes("cmd-,");
-        click(win, "settings-about");
-        assert!(win.debug_bounds("update-notice").is_none());
-        for _ in 0..2 {
-            click(win, "check-updates");
-            click(win, "auto-check-updates");
-            win.run_until_parked();
-            assert!(win.debug_bounds("update-notice").is_none());
-            win.update(|_, cx| assert_eq!(view.read(cx).settings.auto_check_updates, enabled));
-            assert_eq!(store.load().unwrap().auto_check_updates, enabled);
-            click(win, "settings-general");
-            click(win, "settings-about");
-        }
-        click(win, "copy-build");
-        win.update(|_, cx| {
-            assert_eq!(
-                cx.read_from_clipboard().unwrap().text().unwrap(),
-                concat!("Alula ", env!("CARGO_PKG_VERSION"))
-            )
-        });
-        assert!(win.simulate_close());
+    });
+    click(win, "check-updates");
+    win.run_until_parked();
+    assert!(win.debug_bounds("update-notice").is_some());
+    click(win, "release-page");
+    assert_eq!(
+        win.opened_url().as_deref(),
+        Some("https://github.com/maboo-run/Alula/releases/tag/v99.0.0")
+    );
+    assert!(!win.did_prompt_for_new_path());
+    if cfg!(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(any(target_os = "linux", windows), target_arch = "x86_64")
+    )) {
+        click(win, "download-update");
+        assert!(win.did_prompt_for_new_path());
+        win.simulate_new_path_selection(|_| None);
+        poll_until(&view, win, |s| !s.updates.busy());
+    } else {
+        assert!(win.debug_bounds("download-update").is_none());
     }
+    click(win, "auto-check-updates");
+    win.run_until_parked();
+    assert!(store.load().unwrap().auto_check_updates);
+    assert!(win.simulate_close());
+
+    let (reopened, win) = configured_workspace(cx, store.clone());
+    win.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    win.run_until_parked();
+    assert!(win.debug_bounds("update-notice").is_some());
+    assert!(!win.did_prompt_for_new_path());
+    click(win, "dismiss-update");
+    win.run_until_parked();
+    // The virtual platform retains old selector bounds after a frame.
+    win.update(|_, cx| {
+        reopened.update(cx, |s, cx| {
+            assert!(s.update_notice(false, cx).is_none());
+            assert!(s.update_notice(true, cx).is_some());
+        })
+    });
+    win.simulate_keystrokes("cmd-,");
+    click(win, "settings-about");
+    assert!(win.debug_bounds("update-notice").is_some());
+    click(win, "auto-check-updates");
+    assert!(!store.load().unwrap().auto_check_updates);
 }
 
 #[gpui::test]

@@ -29,6 +29,8 @@ pub struct Tabs {
     pub scroll: std::collections::HashMap<PathBuf, (f32, f32)>,
     positions: std::collections::HashMap<PathBuf, usize>,
     anchors: std::collections::HashMap<PathBuf, LineAnchor>,
+    // Session only. Recompute author rows from the current content on return.
+    pub blame_tabs: std::collections::HashSet<PathBuf>,
     pub markdown_modes: std::collections::HashMap<PathBuf, bool>,
 }
 
@@ -89,6 +91,9 @@ impl Tabs {
         rekey(&mut self.anchors, old, new);
         rekey(&mut self.last_used, old, new);
         rekey(&mut self.markdown_modes, old, new);
+        if self.blame_tabs.remove(old) {
+            self.blame_tabs.insert(new.to_owned());
+        }
     }
     /// Project-local history includes closed and replaced preview tabs.
     pub fn recent(&self) -> &[PathBuf] {
@@ -233,6 +238,7 @@ impl Tabs {
         self.last_used.remove(path);
         self.anchors.remove(path);
         self.markdown_modes.remove(path);
+        self.blame_tabs.remove(path);
         if i < self.pinned {
             self.pinned -= 1
         }

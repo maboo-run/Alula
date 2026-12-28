@@ -183,6 +183,7 @@ impl Workspace {
         }
         self.refresh_gutter_changes(cx);
         self.refresh_code_tokens(false, cx);
+        self.restore_source_blame(cx);
         self.check_restored_source(source, w, cx);
         true
     }

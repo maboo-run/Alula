@@ -1,5 +1,6 @@
 //! HTTPS transport for document images and user-approved theme fonts.
 //! Use a separate executor so slow hosts don't occupy GPUI's worker pool.
+use crate::ui::HTTP_RUNTIME as RUNTIME;
 use anyhow::{Result, anyhow, ensure};
 use reqwest::{Client, Url, dns, header, redirect};
 use std::{
@@ -8,17 +9,10 @@ use std::{
     sync::{Arc, LazyLock},
     time::Duration,
 };
-use tokio::{runtime, sync::Semaphore, time::timeout};
+use tokio::{sync::Semaphore, time::timeout};
 
 const LIMIT: usize = 16 * 1024 * 1024;
 static SLOTS: Semaphore = Semaphore::const_new(4);
-static RUNTIME: LazyLock<std::io::Result<runtime::Runtime>> = LazyLock::new(|| {
-    runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-});
-
 pub(super) fn is_web(raw: &str) -> bool {
     raw.split_once(':').is_some_and(|(scheme, _)| {
         scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")

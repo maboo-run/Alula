@@ -362,11 +362,23 @@ impl Workspace {
         let check = Button::new("check-updates")
             .debug_selector(|| "check-updates".into())
             .small()
-            .label("检查更新")
-            .disabled(true);
-        let automatic = div()
-            .debug_selector(|| "auto-check-updates".into())
-            .child(Switch::new("auto-check-updates").disabled(true));
+            .label(if self.updates.checking() {
+                "正在检查…"
+            } else {
+                "检查更新"
+            })
+            .disabled(self.updates.busy())
+            .on_click(cx.listener(|s, _, _, cx| s.check_updates(false, cx)));
+        let automatic = div().debug_selector(|| "auto-check-updates".into()).child(
+            Switch::new("auto-check-updates")
+                .checked(self.settings.auto_check_updates)
+                .on_click(cx.listener(|s, enabled: &bool, _, cx| {
+                    s.settings.auto_check_updates = *enabled;
+                    s.save_settings();
+                    s.poll_updates(cx);
+                    cx.notify();
+                })),
+        );
         div()
             .debug_selector(|| "about-product".into())
             .flex()
@@ -383,20 +395,18 @@ impl Workspace {
             )
             .child(version)
             .child(check)
+            .children(self.update_notice(true, cx))
             .child(
                 card(cx)
                     .mt_4()
                     .w_full()
                     .max_w(px(480.))
-                    .child(
-                        Self::preference_row(
-                            "启动时自动检查更新",
-                            Some("暂未接入更新服务"),
-                            automatic,
-                            cx,
-                        )
-                        .text_color(cx.theme().muted_foreground),
-                    )
+                    .child(Self::preference_row(
+                        "自动检查更新",
+                        Some("启动时及每隔 24 小时检查 GitHub 正式版，下载前会询问你"),
+                        automatic,
+                        cx,
+                    ))
                     .child(
                         div()
                             .debug_selector(|| "about-license".into())

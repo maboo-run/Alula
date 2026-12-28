@@ -20,6 +20,7 @@ jobs:
     outputs:
       tag: ${{ steps.check.outputs.tag }}
       sha: ${{ steps.source.outputs.commit }}
+      changes: ${{ steps.notes.outputs.changes }}
     steps:
       - id: check
         env:
@@ -34,16 +35,22 @@ jobs:
           ref: refs/tags/${{ steps.check.outputs.tag }}
           persist-credentials: false
       - name: Check tag, Cargo version and app version
+        id: notes
         env:
           TAG: ${{ steps.check.outputs.tag }}
         run: |
           python3 - <<'PY'
-          import os, plistlib, tomllib
+          import os, plistlib, tomllib, uuid
           from pathlib import Path
           version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
           app = plistlib.loads(Path("resources/Info.plist").read_bytes())
           if app["CFBundleShortVersionString"] != version or os.environ["TAG"] != "v" + version:
               raise SystemExit("Tag, Cargo.toml and Info.plist versions must match")
+          notes = Path(f"docs/releases/{version}.md")
+          if notes.is_file():
+              delimiter = uuid.uuid4().hex
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  print(f"changes<<{delimiter}", notes.read_text().strip(), delimiter, sep="\n", file=out)
           PY
 
   build:
@@ -139,6 +146,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.tag }}
           COMMIT: ${{ needs.version.outputs.sha }}
+          CHANGES: ${{ needs.version.outputs.changes }}
         run: |
           version="${TAG#v}"
           cd "$version"
@@ -153,6 +161,8 @@ jobs:
           base="https://github.com/$GH_REPO/releases/download/$TAG"
           cat > notes.md <<EOF_NOTES
           Alula 是一款面向代码阅读和 Git 审阅的轻量编辑器，支持从差异追踪调用、保护草稿、跨仓库搜索和 Markdown 实时排版。[使用手册](https://github.com/$GH_REPO/blob/$TAG/docs/user-guide.md)
+
+          $CHANGES
 
           ## 下载 · Downloads
 

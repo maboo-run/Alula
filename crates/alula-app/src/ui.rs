@@ -38,6 +38,7 @@ mod symbol_hover;
 
 mod theme_picker;
 mod timeline;
+mod updates;
 mod viewport;
 #[cfg(test)]
 mod virtual_tests;
@@ -93,6 +94,14 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+static HTTP_RUNTIME: std::sync::LazyLock<std::io::Result<tokio::runtime::Runtime>> =
+    std::sync::LazyLock::new(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+    });
 
 actions!(
     alula,
@@ -303,6 +312,7 @@ pub struct Workspace {
     settings_section: settings::Section,
     settings_save_error: Option<String>,
     about_started: Instant,
+    updates: updates::State,
     settings_query: Entity<InputState>,
     number_field: Entity<InputState>,
     number_setting: Option<&'static str>,
@@ -741,6 +751,7 @@ impl Workspace {
             settings_section: settings::Section::General,
             settings_save_error: None,
             about_started: cx.background_executor().now(),
+            updates: Default::default(),
             settings_query,
             number_field,
             number_setting: None,
@@ -1427,6 +1438,7 @@ impl Render for Workspace {
                         .child("Stash"),
                 )
             })
+            .children(self.update_notice(false, cx))
             .children(self.failure_banner(cx))
             .children(self.conflict_banner(cx))
             .child(div().flex_1().min_h_0().child(workspace))

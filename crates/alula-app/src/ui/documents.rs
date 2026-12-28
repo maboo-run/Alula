@@ -642,6 +642,32 @@ impl Workspace {
         });
         cx.notify();
     }
+    pub(super) fn set_blame_enabled(&mut self, enabled: bool) {
+        self.tools.blame_enabled = enabled;
+        if self.has_source_view()
+            && let Some(path) = &self.selected
+        {
+            if enabled {
+                self.reading.tabs.blame_tabs.insert(path.clone());
+            } else {
+                self.reading.tabs.blame_tabs.remove(path);
+            }
+        }
+    }
+
+    pub(super) fn restore_source_blame(&mut self, cx: &mut Context<Self>) {
+        if !self.plain_folder
+            && self.rendered.is_none()
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|path| self.reading.tabs.blame_tabs.contains(path))
+        {
+            self.tools.blame_enabled = true;
+            self.refresh_blame(cx);
+        }
+    }
+
     pub(super) fn load_blame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.content_loaded
             || self.picture.is_some()
@@ -657,7 +683,7 @@ impl Workspace {
             self.load_diff_authors(self.tools.blame_seq, cx);
             return;
         }
-        self.tools.blame_enabled = !self.tools.blame_enabled;
+        self.set_blame_enabled(!self.tools.blame_enabled);
         if self.tools.blame_enabled {
             self.refresh_blame(cx);
         } else {

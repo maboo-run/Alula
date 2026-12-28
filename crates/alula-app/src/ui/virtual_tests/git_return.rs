@@ -281,3 +281,36 @@ fn staged_jump_navigates_back_through_code_to_the_original_diff(cx: &mut TestApp
     assert_eq!(position(win), y);
     assert_eq!(git(&root, &["ls-files", "-s"]), index);
 }
+
+#[gpui::test]
+fn source_blame_survives_git_round_trip_until_disabled(cx: &mut TestAppContext) {
+    let repo = repository();
+    let root = repo.path().canonicalize().unwrap();
+    let (view, win) = workspace(cx);
+    win.update(|_, cx| view.update(cx, |s, cx| s.open(root.clone(), cx)));
+    poll_until(&view, win, |s| s.snapshot.is_some() && !s.busy);
+    click(win, "file-0");
+    poll_until(&view, win, |s| s.content_loaded);
+    toggle_source_blame(win);
+    poll_until(&view, win, |s| s.annotations.is_some());
+    click(win, "git");
+    poll_until(&view, win, |s| s.page == Page::Changes && s.content_loaded);
+    win.update(|_, cx| assert!(!view.read(cx).tools.blame_enabled));
+    git(&root, &["commit", "-qam", "while away"]);
+    click(win, "code");
+    poll_until(&view, win, |s| s.page == Page::Code && s.content_loaded);
+    win.update(|_, cx| assert!(view.read(cx).tools.blame_enabled));
+    poll_until(&view, win, |s| s.annotations.is_some());
+    win.update(|_, cx| {
+        let rows = &view.read(cx).annotations.as_ref().unwrap().rows;
+        assert_eq!(rows.line(0).unwrap().summary, "while away");
+    });
+    toggle_source_blame(win);
+    click(win, "git");
+    click(win, "code");
+    poll_until(&view, win, |s| s.page == Page::Code && s.content_loaded);
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(!s.tools.blame_enabled && s.annotations.is_none());
+    });
+}

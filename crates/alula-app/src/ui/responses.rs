@@ -191,6 +191,7 @@ impl Workspace {
             self.refresh_outline();
             self.refresh_folds(cx);
             self.refresh_gutter_changes(cx);
+            self.restore_source_blame(cx);
         } else if let Some(path) = &self.selected {
             self.source_tokens
                 .vue_snapshot(&self.reader, path, false, cx);
@@ -198,6 +199,7 @@ impl Workspace {
     }
 
     pub(super) fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.poll_updates(cx);
         self.poll_assistance(window, cx);
         self.poll_external_opens(window, cx);
         self.poll_merge_authors();
@@ -430,6 +432,7 @@ impl Workspace {
                                 self.clear_index();
                                 self.index_generation += 1;
                                 self.annotations = None;
+                                self.reading.tabs.blame_tabs.clear();
                                 self.tools.blame_enabled = false;
                                 self.tools.blame_cancel.cancel();
                                 self.tools.blame_seq += 1;
@@ -843,7 +846,7 @@ impl Workspace {
                             self.load_personal_blame(cx);
                         }
                         Err(e) => {
-                            self.tools.blame_enabled = false;
+                            self.set_blame_enabled(false);
                             self.status = format!("无法显示逐行作者 · {e}");
                         }
                     }

@@ -7,7 +7,7 @@ pub(super) enum Failure {
     Save { path: PathBuf, reason: String },
 }
 
-fn banner(selector: &'static str, color: Hsla, message: String) -> Div {
+pub(super) fn banner(selector: &'static str, color: Hsla, message: String) -> Div {
     div()
         .debug_selector(move || selector.into())
         .w_full()
