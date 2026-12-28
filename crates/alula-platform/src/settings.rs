@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use anyhow::{Context, Result, anyhow};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
@@ -102,6 +103,7 @@ pub struct ColorSchemes {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Settings {
+    pub ui_language: crate::i18n::UiLanguage,
     pub record_recent: bool,
     pub recent_limit: usize,
     pub confirm_close: bool,
@@ -225,6 +227,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             record_recent: true,
+            ui_language: Default::default(),
             recent_limit: 30,
             confirm_close: false,
             restore_window: false,
@@ -385,7 +388,7 @@ impl SettingsStore {
         if new.exists() || !old.is_file() || old.is_symlink() {
             return Ok(());
         }
-        let directory = new.parent().context("缺少 Alula 配置目录")?;
+        let directory = new.parent().context(tr("缺少 Alula 配置目录"))?;
         fs::create_dir_all(directory)?;
         for file in ["languages.json", "settings.json"] {
             let from = old.with_file_name(file);

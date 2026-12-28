@@ -1,6 +1,7 @@
 //! Resolve the exact bytes under the pointer. Worktree destinations open in
 //! normal tabs. Keep immutable merge versions separate from the editable file.
 use super::*;
+use alula_platform::i18n::tr;
 use gpui_component::menu::PopupMenu;
 use navigation::{Intent, SourceId, Target};
 
@@ -71,22 +72,22 @@ impl Snapshot {
                     at,
                     navigation::line_digest(line),
                 )
-                .map_err(|_| anyhow::anyhow!("工作区中找不到对应行，已保留合并编辑"))?;
+                .map_err(|_| anyhow::anyhow!(tr("工作区中找不到对应行，已保留合并编辑")))?;
                 target.position.row
             };
             row = rows.get(index).copied().unwrap_or(index);
         }
         navigation::Position { row, byte: at.byte }
             .offset(text)
-            .ok_or_else(|| anyhow::anyhow!("此位置在工作区文件中不存在"))
+            .ok_or_else(|| anyhow::anyhow!(tr("此位置在工作区文件中不存在")))
     }
     pub fn label(&self) -> &'static str {
         match self.pane {
-            Pane::Merge(0) => "当前版本",
-            Pane::Merge(1) => "合并结果",
-            Pane::Merge(_) => "传入版本",
-            Pane::Diff(true) => "变更前",
-            Pane::Diff(false) => "变更后",
+            Pane::Merge(0) => tr("当前版本"),
+            Pane::Merge(1) => tr("合并结果"),
+            Pane::Merge(_) => tr("传入版本"),
+            Pane::Diff(true) => tr("变更前"),
+            Pane::Diff(false) => tr("变更后"),
         }
     }
 }
@@ -219,7 +220,7 @@ impl Workspace {
         let Some(d) = self.merge.as_ref() else {
             return menu;
         };
-        menu = menu.item(PopupMenuItem::new("关闭作者").on_click(cx.listener(
+        menu = menu.item(PopupMenuItem::new(tr("关闭作者")).on_click(cx.listener(
             move |s, _, _, cx| {
                 if let Some(d) = s.merge.as_mut() {
                     d.authors.visible[col] = false;
@@ -228,7 +229,7 @@ impl Workspace {
             },
         )));
         if d.authors.errors[col].is_some() {
-            return menu.item(PopupMenuItem::new("重新加载作者").on_click(cx.listener(
+            return menu.item(PopupMenuItem::new(tr("重新加载作者")).on_click(cx.listener(
                 move |s, _, _, cx| {
                     if let Some(d) = s.merge.as_mut() {
                         d.authors.errors[col] = None;
@@ -246,10 +247,18 @@ impl Workspace {
             if line.uncommitted {
                 return menu;
             }
-            menu =
-                source_tools::copy_item(menu, "复制作者", line.author.clone(), &cx.weak_entity());
-            menu =
-                source_tools::copy_item(menu, "复制提交哈希", line.id.clone(), &cx.weak_entity());
+            menu = source_tools::copy_item(
+                menu,
+                tr("复制作者"),
+                line.author.clone(),
+                &cx.weak_entity(),
+            );
+            menu = source_tools::copy_item(
+                menu,
+                tr("复制提交哈希"),
+                line.id.clone(),
+                &cx.weak_entity(),
+            );
         }
         menu
     }
@@ -276,9 +285,9 @@ impl Workspace {
         let visible = d.authors.visible[col];
         menu = menu.item(
             PopupMenuItem::new(if visible {
-                "关闭作者"
+                tr("关闭作者")
             } else {
-                "显示逐行作者"
+                tr("显示逐行作者")
             })
             .on_click(cx.listener(move |s, _, _, cx| {
                 if let Some(d) = s.merge.as_mut() {
@@ -296,7 +305,7 @@ impl Workspace {
         {
             menu = menu.item(PopupMenuItem::new(gutter::author(line).to_owned()).disabled(true));
         }
-        menu = menu.item(PopupMenuItem::new("打开此处源码").on_click(cx.listener(
+        menu = menu.item(PopupMenuItem::new(tr("打开此处源码")).on_click(cx.listener(
             move |s, _, _, cx| {
                 if let Some(snapshot) = s.review_snapshot(pane) {
                     let target = Target {
@@ -315,7 +324,7 @@ impl Workspace {
         if let Some(line) = text.lines().nth(pos.row) {
             menu = source_tools::copy_item(
                 menu.separator(),
-                "复制此行代码",
+                tr("复制此行代码"),
                 line.to_owned(),
                 &cx.weak_entity(),
             );
@@ -332,9 +341,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> PopupMenu {
         for (name, intent) in [
-            ("跳转到定义", Intent::Declaration),
-            ("查找引用", Intent::References),
-            ("查找实现", Intent::Implementations),
+            (tr("跳转到定义"), Intent::Declaration),
+            (tr("查找引用"), Intent::References),
+            (tr("查找实现"), Intent::Implementations),
         ] {
             menu = menu.item(PopupMenuItem::new(name).on_click(
                 cx.listener(move |s, _, _, cx| s.review_symbol(pane, offset, intent, at, cx)),
@@ -346,7 +355,7 @@ impl Workspace {
             .is_some_and(|path| alula_code::LanguageId::detect(path) == alula_code::LanguageId::Go)
         {
             menu = menu.item(
-                source_tools::command("menu-interface", "查找接口", "").on_click(cx.listener(
+                source_tools::command("menu-interface", tr("查找接口"), "").on_click(cx.listener(
                     move |s, _, _, cx| s.review_symbol(pane, offset, Intent::Interfaces, at, cx),
                 )),
             );

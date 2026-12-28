@@ -1,4 +1,5 @@
 use super::{Import, Palette, rules::Rules};
+use alula_platform::i18n::tr;
 use anyhow::{Result, ensure};
 use std::path::Path;
 use svgtypes::Color;
@@ -103,7 +104,7 @@ pub(super) fn load(path: &Path, text: &str) -> Result<(Import, Palette, Palette)
     let dark = name != stem;
     ensure!(
         !name.trim().is_empty() && !name.contains(char::is_control),
-        "主题名称无效"
+        tr("主题名称无效")
     );
     let mut assets = super::assets::Bundle::default();
     let text = assets.stylesheet(path, text)?;
@@ -140,7 +141,7 @@ pub(super) fn load(path: &Path, text: &str) -> Result<(Import, Palette, Palette)
             || config.font_family.is_some()
             || config.line_height.is_some()
             || config.scales != [0; 6],
-        "未找到支持的 Markdown 正文样式"
+        tr("未找到支持的 Markdown 正文样式")
     );
     // Only the exact sibling pair is eligible, never a path supplied by CSS.
     let sibling = path.with_file_name(if dark {
@@ -151,7 +152,7 @@ pub(super) fn load(path: &Path, text: &str) -> Result<(Import, Palette, Palette)
     let other = if sibling.is_file() && !sibling.is_symlink() {
         let other_text = assets.stylesheet(&sibling, &super::read(&sibling, 512 * 1024)?)?;
         let other = Rules::parse(&other_text, !dark)?.palette(!dark);
-        ensure!(!other.is_empty(), "配套主题中没有可用的配色");
+        ensure!(!other.is_empty(), tr("配套主题中没有可用的配色"));
         other
     } else if text.contains("prefers-color-scheme") {
         let alternate = Rules::parse(&text, !dark)?.palette(!dark);

@@ -1,6 +1,7 @@
 //! Shared paint and hit testing for projected cells and the active input.
 //! Assets belong to the document's existing bounded loader, never its undo history.
 use super::*;
+use alula_platform::i18n::tr;
 use gpui_component::input::RenderedLines;
 
 fn image_bounds(
@@ -99,7 +100,7 @@ impl Ink {
             }
         }
         let alt = if pic.alt.is_empty() {
-            "图片"
+            tr("图片")
         } else {
             pic.alt.as_str()
         };

@@ -1,4 +1,5 @@
 use super::*;
+use alula_platform::i18n::tr;
 use tree_sitter::Node;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -395,7 +396,7 @@ pub fn outline(source: &SourceId, text: String, cancel: &AtomicBool) -> Result<R
         deferred: Vec::new(),
         server: None,
         method_labels: Default::default(),
-        name: "本文件大纲".into(),
+        name: tr("本文件大纲").into(),
         intent: Intent::Declaration,
         targets: items.into_iter().map(|item| item.target).collect(),
         truncated,

@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 use std::{cell::OnceCell, ops::Range, rc::Rc};
 use unicode_width::UnicodeWidthStr;
@@ -9,7 +11,7 @@ fn split_line(line: &str) -> (&str, &'static str) {
     } else if let Some(body) = line.strip_suffix('\n') {
         (body, " ⏎")
     } else {
-        (line, " 末行无换行")
+        (line, tr(" 末行无换行"))
     }
 }
 
@@ -268,7 +270,12 @@ impl Preview {
     pub fn mark_card(&self, state: &Changes, cx: &App) -> Div {
         let block = &state.diff.blocks[self.index];
         let row = self.anchor + 1;
-        let summary = format!("第 {row} 行  ·  −{}  +{}", block.removed, block.added);
+        let summary = tf!(
+            "第 {row} 行  ·  −{}  +{}",
+            "Line {row}  ·  −{}  +{}",
+            block.removed,
+            block.added
+        );
         popover_card(cx)
             .debug_selector(|| "change-mark-preview".into())
             .overflow_hidden()
@@ -284,7 +291,7 @@ impl Preview {
                     .child(
                         div()
                             .text_color(cx.theme().muted_foreground)
-                            .child("点击标记跳转"),
+                            .child(tr("点击标记跳转")),
                     ),
             )
             .child(self.list(state, true, cx))
@@ -303,18 +310,18 @@ impl Workspace {
         let count = state.diff.blocks.len();
         let new_file = state.new_file && !self.tools.modified;
         let base = if new_file {
-            "新文件"
+            tr("新文件")
         } else if state.original.is_some() {
-            "HEAD → 当前"
+            tr("HEAD → 当前")
         } else {
-            "已保存 → 当前"
+            tr("已保存 → 当前")
         };
         let label = if block.removed == 0 {
-            "新增"
+            tr("新增")
         } else if block.added == 0 {
-            "删除"
+            tr("已删除")
         } else {
-            "修改"
+            tr("修改")
         };
         let button = |id: &'static str, icon: IconName| {
             Button::new(id)
@@ -326,31 +333,34 @@ impl Workspace {
         let previous = button("change-previous", IconName::ArrowUp)
             .tooltip(
                 self.shortcut_runtime
-                    .hint("previousDifference", "上一处改动"),
+                    .hint("previousDifference", tr("上一处改动")),
             )
             .disabled(count < 2)
             .on_click(cx.listener(|s, _, w, cx| s.move_source_change(false, w, cx)));
         let next = button("change-next", IconName::ArrowDown)
-            .tooltip(self.shortcut_runtime.hint("nextDifference", "下一处改动"))
+            .tooltip(
+                self.shortcut_runtime
+                    .hint("nextDifference", tr("下一处改动")),
+            )
             .disabled(count < 2)
             .on_click(cx.listener(|s, _, w, cx| s.move_source_change(true, w, cx)));
         let restore = button("change-rollback", IconName::Undo2)
             .label(if state.check.is_some() {
-                "检查中…"
+                tr("检查中…")
             } else {
-                "回滚此处"
+                tr("回滚此处")
             })
             .disabled(!self.can_restore_change() || state.check.is_some())
             .tooltip(if new_file {
-                "新文件没有可恢复的旧版本"
+                tr("新文件没有可恢复的旧版本")
             } else if self.tools.disk.has_notice() {
-                "请先处理磁盘文件的变化"
+                tr("请先处理磁盘文件的变化")
             } else {
-                "只修改当前编辑内容，可撤销。暂存区保持不变"
+                tr("只修改当前编辑内容，可撤销。暂存区保持不变")
             })
             .on_click(cx.listener(|s, _, w, cx| s.restore_source_change(w, cx)));
         let close = button("change-close", IconName::Close)
-            .tooltip("关闭  Esc")
+            .tooltip(tr("关闭  Esc"))
             .on_click(cx.listener(|s, _, _, cx| s.close_source_change(cx)));
         let bar = div()
             .h(px(36.))

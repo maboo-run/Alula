@@ -1,3 +1,4 @@
+use alula_platform::i18n::tr;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,7 +172,7 @@ impl Session {
         dirty: bool,
     ) -> Result<Option<PathBuf>, &'static str> {
         if dirty {
-            return Err("请先保存或取消编辑，再跳转");
+            return Err(tr("请先保存或取消编辑，再跳转"));
         }
         Ok(if backwards {
             self.back()

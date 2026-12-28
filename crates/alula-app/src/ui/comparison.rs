@@ -2,6 +2,8 @@
 //! moving branch names to a different revision.
 use super::*;
 use alula_core::{Comparison, RefKind};
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use branches::short;
 use branches::{CompareRows, RefRow};
 
@@ -513,14 +515,15 @@ impl Workspace {
             .unwrap_or("HEAD");
         let base = short(&self.comparison.base);
         let info = if let Some(c) = &self.comparison.summary {
-            format!(
+            tf!(
                 "{} 个文件  ·  右侧领先 {}  落后 {}",
+                "Files: {}  ·  Right side: {} ahead, {} behind",
                 self.compared_files.len(),
                 c.ahead,
                 c.behind
             )
         } else if self.comparison.loading {
-            "正在对比…".into()
+            tr("正在对比…").into()
         } else {
             String::new()
         };
@@ -528,13 +531,13 @@ impl Workspace {
             .debug_selector(|| "compare-base".into())
             .small()
             .label(if base.is_empty() {
-                "选择分支".to_owned()
+                tr("选择分支").to_owned()
             } else {
                 workbench::compact(base)
             })
             .icon(IconName::ChevronDown)
             .when(self.overlay == Overlay::None, |b| {
-                b.tooltip("搜索并切换对比分支")
+                b.tooltip(tr("搜索并切换对比分支"))
             })
             .on_click(cx.listener(|s, _, w, cx| s.show_overlay(Overlay::Compare, w, cx)))
             .into_any_element();
@@ -542,7 +545,11 @@ impl Workspace {
             .min_w_0()
             .truncate()
             .font_weight(FontWeight::MEDIUM)
-            .child(format!("{}  ·  当前分支", workbench::compact(current)))
+            .child(tf!(
+                "{}  ·  当前分支",
+                "{}  ·  Current branch",
+                workbench::compact(current)
+            ))
             .into_any_element();
         let (left, right) = if self.comparison.reversed {
             (head, other)
@@ -557,7 +564,7 @@ impl Workspace {
             .gap_2()
             .text_sm()
             .child(self.return_button(cx))
-            .child("基准")
+            .child(tr("基准"))
             .child(left)
             .child("→")
             .child(right)
@@ -568,7 +575,7 @@ impl Workspace {
                     .ghost()
                     .label("⇄")
                     .disabled(self.comparison.loading || self.comparison.summary.is_none())
-                    .tooltip("交换对比方向，工作区保持不变")
+                    .tooltip(tr("交换对比方向，工作区保持不变"))
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.comparison.reversed = !s.comparison.reversed;
                         s.comparison.preferred = s.selected.clone();
@@ -588,7 +595,7 @@ impl Workspace {
                     .small()
                     .ghost()
                     .icon(refresh_icon())
-                    .tooltip("更新对比")
+                    .tooltip(tr("更新对比"))
                     .on_click(cx.listener(|s, _, _, cx| s.load_changed_files(cx))),
             )
             .into_any_element()
@@ -629,15 +636,15 @@ impl Workspace {
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(if self.comparison.reversed {
-                                    format!("{}  →  选择对比分支", s.branch)
+                                    tf!("{}  →  选择对比分支", "{}  →  Choose branch", s.branch)
                                 } else {
-                                    format!("选择对比基准  →  {}", s.branch)
+                                    tf!("选择对比基准  →  {}", "Choose base  →  {}", s.branch)
                                 }),
                         )
                     })
                     .child(Input::new(&self.branch_query))
                     .when(empty, |d| {
-                        d.child(div().p_3().text_sm().child("没有匹配的其他分支或标签"))
+                        d.child(div().p_3().text_sm().child(tr("没有匹配的其他分支或标签")))
                     })
                     .child(
                         uniform_list(
@@ -667,9 +674,9 @@ impl Workspace {
                                                     .text_xs()
                                                     .text_color(cx.theme().muted_foreground)
                                                     .child(match r.kind {
-                                                        RefKind::Local => "本地",
-                                                        RefKind::Remote => "远端",
-                                                        RefKind::Tag => "标签",
+                                                        RefKind::Local => tr("本地"),
+                                                        RefKind::Remote => tr("远端"),
+                                                        RefKind::Tag => tr("标签"),
                                                     }),
                                             )
                                             .child(

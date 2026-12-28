@@ -1,5 +1,7 @@
 //! Application updates belong to the window, independent of project switches.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod github;
 use github::Version;
 
@@ -46,10 +48,10 @@ async fn network<T: Send + 'static>(
 ) -> anyhow::Result<T> {
     HTTP_RUNTIME
         .as_ref()
-        .map_err(|_| anyhow::anyhow!("无法启动更新服务"))?
+        .map_err(|_| anyhow::anyhow!(tr("无法启动更新服务")))?
         .spawn(job)
         .await
-        .map_err(|_| anyhow::anyhow!("更新服务异常"))?
+        .map_err(|_| anyhow::anyhow!(tr("更新服务异常")))?
 }
 
 impl Workspace {
@@ -150,7 +152,7 @@ impl Workspace {
         }
         let Some(v) = state.available else {
             let text = match &state.phase {
-                Phase::Current => "已是最新版本",
+                Phase::Current => tr("已是最新版本"),
                 Phase::Failed(e) => e.as_str(),
                 _ => return None,
             };
@@ -164,10 +166,16 @@ impl Workspace {
             );
         };
         let label = match &state.phase {
-            Phase::Downloading => format!("正在下载并校验 Alula {v}…"),
-            Phase::Saved(_) => format!("Alula {v} 已下载，SHA-256 校验通过"),
+            Phase::Downloading => tf!(
+                "正在下载并校验 Alula {v}…",
+                "Downloading and verifying Alula {v}…"
+            ),
+            Phase::Saved(_) => tf!(
+                "Alula {v} 已下载，SHA-256 校验通过",
+                "Alula {v} downloaded and verified with SHA-256"
+            ),
             Phase::Failed(e) => e.clone(),
-            _ => format!("发现新版本 Alula {v}"),
+            _ => tf!("发现新版本 Alula {v}", "Alula {v} is available"),
         };
         let actions = div()
             .flex()
@@ -178,7 +186,7 @@ impl Workspace {
                     .debug_selector(|| "release-page".into())
                     .small()
                     .ghost()
-                    .label("发布说明")
+                    .label(tr("发布说明"))
                     .on_click(move |_, _, cx| cx.open_url(&v.page())),
             )
             .when_some(v.filename(), |d, name| {
@@ -187,7 +195,7 @@ impl Workspace {
                     d.child(
                         Button::new("show-update")
                             .small()
-                            .label("显示文件")
+                            .label(tr("显示文件"))
                             .tooltip(path.display().to_string())
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 if let Err(e) = alula_platform::reveal_in_file_manager(&path) {
@@ -202,7 +210,7 @@ impl Workspace {
                             .debug_selector(|| "download-update".into())
                             .small()
                             .primary()
-                            .label("下载更新")
+                            .label(tr("下载更新"))
                             .tooltip(name)
                             .disabled(state.busy())
                             .on_click(cx.listener(|s, _, _, cx| s.download_update(cx))),
@@ -232,7 +240,7 @@ impl Workspace {
                         .small()
                         .ghost()
                         .icon(IconName::Close)
-                        .tooltip("稍后再说")
+                        .tooltip(tr("稍后再说"))
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.updates.dismissed = true;
                             cx.notify();

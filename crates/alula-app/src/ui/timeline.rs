@@ -1,5 +1,7 @@
 use super::*;
 use alula_core::HistoryScope;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 pub(super) type PageData = (Arc<HistoryScope>, Vec<Commit>);
 #[derive(Default)]
@@ -33,11 +35,18 @@ impl Timeline {
     }
     pub fn title(&self) -> String {
         match self.source_filter() {
-            Some((path, Some(range))) => format!("行历史 · {path} · 第 {range} 行"),
-            Some((path, None)) => format!("文件历史 · {path}"),
+            Some((path, Some(range))) => tf!(
+                "行历史 · {path} · 第 {range} 行",
+                "Line history · {path} · Lines {range}"
+            ),
+            Some((path, None)) => tf!("文件历史 · {path}", "File history · {path}"),
             None => match self.branch.as_deref() {
-                Some(name) if name != "HEAD" => format!("提交历史 · {}", branches::short(name)),
-                _ => "提交历史".into(),
+                Some(name) if name != "HEAD" => tf!(
+                    "提交历史 · {}",
+                    "Commit history · {}",
+                    branches::short(name)
+                ),
+                _ => tr("提交历史").into(),
             },
         }
     }
@@ -159,7 +168,7 @@ impl Timeline {
     }
 }
 pub(super) fn ref_badge(name: &str, extra: usize, cx: &App) -> Div {
-    let color = if name.starts_with("标签 ") {
+    let color = if name.starts_with(tr("标签 ")) {
         if cx.theme().is_dark() {
             rgb(0xf4bf73)
         } else {
@@ -197,10 +206,14 @@ impl Workspace {
         let refs = self.timeline.labels(&c.id);
         let mut details = format!("{}  ·  {}\n{}", c.author, c.date, c.id);
         if ahead {
-            details.push_str("  ·  未推送");
+            details.push_str(tr("  ·  未推送"));
         }
         if !refs.is_empty() {
-            details.push_str(&format!("\n指向此提交 · {}", refs.join("  ·  ")));
+            details.push_str(&tf!(
+                "\n指向此提交 · {}",
+                "\nPoints to this commit · {}",
+                refs.join("  ·  ")
+            ));
         }
         details.push_str(&format!("\n{}\n{}", c.subject, c.body));
         let title = div()
@@ -314,7 +327,7 @@ impl Workspace {
         let selected = self.timeline.branch.clone();
         let anchor = self.history_anchor.is_some();
         let scope = if anchor {
-            "从当前行的提交开始".to_owned()
+            tr("从当前行的提交开始").to_owned()
         } else {
             self.timeline.title()
         };
@@ -331,15 +344,18 @@ impl Workspace {
                     .ghost()
                     .icon(IconName::ChevronDown)
                     .label(if anchor {
-                        "行历史"
+                        tr("行历史")
                     } else if selected.as_deref() == Some("HEAD") {
-                        "当前"
+                        tr("当前")
                     } else if selected.is_some() {
-                        "分支"
+                        tr("分支")
                     } else {
-                        "全部"
+                        tr("全部")
                     })
-                    .tooltip(format!("{scope}\n筛选本地分支、远程分支或标签"))
+                    .tooltip(tf!(
+                        "{scope}\n筛选本地分支、远程分支或标签",
+                        "{scope}\nFilter local branches, remote branches or tags"
+                    ))
                     .dropdown_menu(move |mut menu, _, cx| {
                         menu = menu.scrollable(true).max_h(px(370.));
                         let refs = refs_view
@@ -359,18 +375,18 @@ impl Workspace {
                                 .as_deref()
                                 .map(|n| {
                                     if n == "HEAD" {
-                                        return "当前分支（HEAD）".into();
+                                        return tr("当前分支（HEAD）").into();
                                     }
                                     let kind = if n.starts_with("refs/heads/") {
-                                        "本地"
+                                        tr("本地")
                                     } else if n.starts_with("refs/tags/") {
-                                        "标签"
+                                        tr("标签")
                                     } else {
-                                        "远程"
+                                        tr("远程")
                                     };
                                     format!("{kind}  {}", branches::short(n))
                                 })
-                                .unwrap_or_else(|| "全部分支与标签".into());
+                                .unwrap_or_else(|| tr("全部分支与标签").into());
                             menu = menu.item(
                                 PopupMenuItem::new(label)
                                     .checked(!anchor && name == selected)
@@ -400,14 +416,14 @@ impl Workspace {
                     .xsmall()
                     .ghost()
                     .icon(IconName::Search)
-                    .tooltip("选择搜索条件")
+                    .tooltip(tr("选择搜索条件"))
                     .dropdown_menu({
                         let view = cx.weak_entity();
                         move |mut m, _, _| {
                             for (label, prefix) in [
-                                ("作者、内容或提交号", ""),
-                                ("起始日期 · YYYY-MM-DD", "since:"),
-                                ("目录或文件", "path:"),
+                                (tr("作者、内容或提交号"), ""),
+                                (tr("起始日期 · YYYY-MM-DD"), "since:"),
+                                (tr("目录或文件"), "path:"),
                             ] {
                                 let v = view.clone();
                                 m = m.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {

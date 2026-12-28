@@ -1,6 +1,8 @@
 //! A type hierarchy can contain hundreds of binary dependencies. Let the
 //! picker use JDT's locations and decompile only the selected class.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use std::{collections::HashSet, sync::Weak};
 
 #[derive(Clone, Debug)]
@@ -59,14 +61,18 @@ impl JavaCandidate {
         let mut remaining = 1;
         let Some(id) = session.virtual_target(search, &self.uri, None, end, &mut remaining)? else {
             if search.oversized_target {
-                bail!("依赖源码超过 LSP 单文件上限");
+                bail!(tr("依赖源码超过 LSP 单文件上限"));
             }
-            bail!("无法读取 {} 的依赖源码", self.name);
+            bail!(tf!(
+                "无法读取 {} 的依赖源码",
+                "Can’t read dependency source for {}",
+                self.name
+            ));
         };
         let cancel = search.q.cancel;
         let doc = search
             .load_bounded(&id, Some(search.lsp_bytes))?
-            .context("无法校验依赖源码")?;
+            .context(tr("无法校验依赖源码"))?;
         let reported = doc.lines.get(self.line).and_then(|start| {
             let line = doc.text[*start..].split('\n').next()?;
             Some(Position {
@@ -111,7 +117,7 @@ impl JavaCandidate {
         }
         let mut target = pos
             .and_then(|p| doc.target(id, p, Evidence::LanguageServer))
-            .context("无法定位依赖源码中的声明")?;
+            .context(tr("无法定位依赖源码中的声明"))?;
         target.role = Role::Implementation;
         Ok(target)
     }
@@ -189,14 +195,14 @@ impl Client {
         let mut guard = self
             .session
             .lock()
-            .map_err(|_| anyhow::anyhow!("语言服务不可用"))?;
+            .map_err(|_| anyhow::anyhow!(tr("语言服务不可用")))?;
         let session = guard
             .as_mut()
             .filter(|s| {
                 item.session.ptr_eq(&Arc::downgrade(&s.child))
                     && s.key.root == item.origin.project_root()
             })
-            .context("语言服务已切换或释放，请重新查找实现")?;
+            .context(tr("语言服务已切换或释放，请重新查找实现"))?;
         check_cancel(cancel)?;
         let q = Query {
             source: &item.origin,
@@ -210,17 +216,25 @@ impl Client {
         // queried. Do not let an empty caller stand in for its real snapshot.
         search.docs.clear();
         search.lsp_bytes = self.file_limit_bytes();
-        self.update(Phase::Querying, "java", format!("正在读取 {}", item.name));
+        self.update(
+            Phase::Querying,
+            "java",
+            tf!("正在读取 {}", "Reading {}", item.name),
+        );
         let result = item.load(session, &mut search, Instant::now() + self.timeout);
         session.last_used = Instant::now();
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            self.update(Phase::Ready, "java", "已取消查询".into());
+            self.update(Phase::Ready, "java", tr("已取消查询").into());
             return Err(RequestFailure::Cancelled.into());
         }
         let target = result.inspect_err(|e| {
             self.update(Phase::Failed, "java", e.to_string());
         })?;
-        let report = self.update(Phase::Matched, "java", format!("已读取 {}", item.name));
+        let report = self.update(
+            Phase::Matched,
+            "java",
+            tf!("已读取 {}", "Loaded {}", item.name),
+        );
         Ok(Resolution {
             server: Some(report),
             name: item.name.clone(),

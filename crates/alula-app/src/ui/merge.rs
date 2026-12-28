@@ -4,6 +4,8 @@ use alula_code::{
     MergeSession,
 };
 use alula_core::ConflictVersions;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use std::{cell::Cell, ops::Range, rc::Rc};
 pub(super) mod authors;
 mod links;
@@ -78,7 +80,7 @@ impl Workspace {
             return;
         };
         if versions.ours.is_none() && versions.theirs.is_none() {
-            self.status = "索引中没有冲突版本".into();
+            self.status = tr("索引中没有冲突版本").into();
             return;
         }
         let session = match self.saved_merges.get(path) {
@@ -155,12 +157,13 @@ impl Workspace {
         let answer = prompt::ask(
             w,
             PromptLevel::Warning,
-            "暂存合并结果？",
-            Some(&format!(
+            tr("暂存合并结果？"),
+            Some(&tf!(
                 "{}\n文件中已没有冲突标记，确认后将暂存整个文件。",
+                "{}\nNo conflict markers remain. This will stage the entire file.",
                 path.display()
             )),
-            &["取消", "暂存合并结果"],
+            &[tr("取消"), tr("暂存合并结果")],
             cx,
         );
         cx.spawn_in(w, async move |weak, cx| {
@@ -168,7 +171,7 @@ impl Workspace {
                 let _ = weak.update_in(cx, |s, _, cx| {
                     if s.session.accepts(&key) && s.can_resolve() {
                         s.operation(
-                            "暂存合并结果",
+                            tr("暂存合并结果"),
                             move |repo| stage_resolution(&repo, &root, &path, &versions, &text),
                             cx,
                         );
@@ -285,18 +288,18 @@ impl Workspace {
         if d.session.remaining() == 0
             && !alula_code::conflicts(&output).is_ok_and(|blocks| blocks.is_empty())
         {
-            self.status = "文件里还有冲突标记".into();
+            self.status = tr("文件里还有冲突标记").into();
             cx.notify();
             return;
         }
         let original = self.original.clone();
         let expected = d.versions.clone();
         self.merge_operation(
-            "保存合并结果",
+            tr("保存合并结果"),
             move |repo| {
                 anyhow::ensure!(
                     repo.conflict_versions(&path)? == expected,
-                    "索引中的冲突版本已改变，请重新加载"
+                    tr("索引中的冲突版本已改变，请重新加载")
                 );
                 alula_code::save_checked_in(&root, &path, &original, &output)?;
                 Ok(())
@@ -361,7 +364,7 @@ impl Workspace {
                     .child(action(
                         "prev-block",
                         IconName::ChevronUp,
-                        "上一个冲突 · ⇧ F7",
+                        tr("上一个冲突 · ⇧ F7"),
                         MergeAction::Move(false),
                         m.total() == 1,
                         cx,
@@ -376,7 +379,7 @@ impl Workspace {
                     .child(action(
                         "next-block",
                         IconName::ChevronDown,
-                        "下一个冲突 · F7",
+                        tr("下一个冲突 · F7"),
                         MergeAction::Move(true),
                         m.total() == 1,
                         cx,
@@ -387,7 +390,7 @@ impl Workspace {
                                 .ml_1()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!("待处理 {remaining}")),
+                                .child(tf!("待处理 {remaining}", "Remaining: {remaining}")),
                         )
                     })
                     .child(div().flex_1())
@@ -395,7 +398,7 @@ impl Workspace {
                     .child(action(
                         "reset-one",
                         IconName::Undo2,
-                        "重置当前冲突块",
+                        tr("重置当前冲突块"),
                         MergeAction::Reset,
                         !m.edit().resolved(),
                         cx,
@@ -403,7 +406,7 @@ impl Workspace {
                     .child(action(
                         "undo-block",
                         IconName::Undo,
-                        "撤销上次编辑",
+                        tr("撤销上次编辑"),
                         MergeAction::Undo,
                         !m.can_undo(),
                         cx,
@@ -411,7 +414,7 @@ impl Workspace {
                     .child(action(
                         "redo-block",
                         IconName::Redo,
-                        "重做",
+                        tr("重做"),
                         MergeAction::Redo,
                         !m.can_redo(),
                         cx,
@@ -435,8 +438,8 @@ impl Workspace {
                                 .debug_selector(|| "both".into())
                                 .xsmall()
                                 .ghost()
-                                .label("加入两版")
-                                .tooltip("先追加当前版本，再追加传入版本")
+                                .label(tr("加入两版"))
+                                .tooltip(tr("先追加当前版本，再追加传入版本"))
                                 .on_click(cx.listener(|s, _, w, cx| {
                                     s.merge_action(MergeAction::Accept(Both), w, cx)
                                 })),
@@ -445,7 +448,7 @@ impl Workspace {
                     .child(
                         Button::new("cancel-conflict")
                             .debug_selector(|| "cancel-conflict".into())
-                            .label("取消编辑")
+                            .label(tr("取消编辑"))
                             .xsmall()
                             .disabled(self.busy)
                             .on_click(cx.listener(|s, _, w, cx| {
@@ -453,9 +456,9 @@ impl Workspace {
                                 let a = prompt::ask(
                                     w,
                                     PromptLevel::Critical,
-                                    "放弃未保存的合并编辑？",
+                                    tr("放弃未保存的合并编辑？"),
                                     s.selected.as_deref().and_then(Path::to_str),
-                                    &["继续编辑", "放弃编辑"],
+                                    &[tr("继续编辑"), tr("放弃编辑")],
                                     cx,
                                 );
                                 cx.spawn_in(w, async move |weak, cx| {
@@ -479,9 +482,9 @@ impl Workspace {
                         Button::new("save-only")
                             .debug_selector(|| "save-only".into())
                             .label(if remaining == 0 {
-                                "保存合并结果"
+                                tr("保存合并结果")
                             } else {
-                                "保存进度"
+                                tr("保存进度")
                             })
                             .xsmall()
                             .primary()
@@ -529,7 +532,7 @@ fn stage_resolution(
     anyhow::ensure!(
         &repo.conflict_versions(path)? == expected
             && alula_code::read_text(root, path, 8 * 1024 * 1024)? == output,
-        "文件或索引已变更，结果尚未暂存"
+        tr("文件或索引已变更，结果尚未暂存")
     );
     repo.stage(path)
 }

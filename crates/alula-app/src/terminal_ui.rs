@@ -1,3 +1,4 @@
+use alula_platform::i18n::tr;
 use alula_platform::{TerminalColor, TerminalSession, TerminalSnapshot};
 use gpui::{prelude::FluentBuilder, *};
 use std::{ops::Range, path::Path, sync::Arc, time::Duration};
@@ -335,7 +336,7 @@ impl Render for TerminalView {
                 this.child(div().px_2().child(error))
             })
             .when(self.screen.exited, |this| {
-                this.child(div().px_2().child("终端会话已退出"))
+                this.child(div().px_2().child(tr("终端会话已退出")))
             })
     }
 }

@@ -4068,3 +4068,94 @@ mod feedback;
 mod workbench_polish;
 
 mod assistance;
+
+// The application and gpui-component both use a process-wide locale. Run the
+// interaction in a child so concurrent tests keep their original locale.
+#[gpui::test]
+fn switch_interface_language(cx: &mut TestAppContext) {
+    use alula_platform::{
+        SettingsStore,
+        i18n::{UiLanguage, tr},
+    };
+    const CHILD: &str = "ALULA_TEST_LOCALE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "ui::virtual_tests::switch_interface_language"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = SettingsStore::new(dir.path().join("settings.json"));
+    let (view, win) = config::configured_workspace(cx, store.clone());
+    win.simulate_resize(size(px(1000.), px(640.)));
+    win.simulate_keystrokes("cmd-,");
+    click(win, "ui-language-1");
+    assert_eq!(tr("文件"), "文件");
+    win.update(|w, cx| {
+        let s = view.read(cx);
+        assert_eq!(
+            crate::application_menus(&s.shortcut_runtime)[1]
+                .name
+                .as_ref(),
+            "文件"
+        );
+        s.query
+            .clone()
+            .update(cx, |i, cx| i.set_value("文件/设置.rs", w, cx));
+    });
+    click(win, "ui-language-2");
+    win.run_until_parked();
+    assert_eq!(store.load().unwrap().ui_language, UiLanguage::English);
+    assert_eq!(&*gpui_component::locale(), "en");
+    assert_eq!(tr("查看冲突"), "View Conflicts");
+    assert_eq!(tr("插入图片"), "Insert Image");
+    assert_eq!(tr("检查更新"), "Check for Updates");
+    assert_eq!(tr("终端"), "Terminal");
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(
+            crate::application_menus(&s.shortcut_runtime)[1]
+                .name
+                .as_ref(),
+            "File"
+        );
+        assert_eq!(s.query.read(cx).value().as_ref(), "文件/设置.rs");
+        assert_eq!(crate::shortcuts::catalog()[0].title, "Quick Open");
+    });
+    click(win, "back-workspace");
+    let repo = test_repo(&view, win);
+    let path = repo.path().join("设置.md");
+    let text = "中文 Hello 🌍";
+    std::fs::write(&path, text).unwrap();
+    click(win, "refresh");
+    poll_until(&view, win, |s| !s.busy && s.files.len() == 3);
+    click(win, "file-2");
+    poll_until(&view, win, |s| !s.busy && s.rendered.is_some());
+    let count = win.debug_bounds("markdown-count-3-8").unwrap();
+    assert!(count.right() <= win.debug_bounds("markdown-export").unwrap().left());
+    win.simulate_keystrokes("cmd-,");
+    win.simulate_keystrokes("cmd-f");
+    win.simulate_input("INTERFACE language");
+    win.run_until_parked();
+    let bounds = win.debug_bounds("ui-language-1").unwrap();
+    assert!(bounds.right() <= px(1000.));
+    click(win, "ui-language-1");
+    assert_eq!(&*gpui_component::locale(), "zh-CN");
+    assert_eq!(store.load().unwrap().ui_language, UiLanguage::Chinese);
+    assert_eq!(tr("查看冲突"), "查看冲突");
+    click(win, "back-workspace");
+    win.run_until_parked();
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.selected.as_deref(), Some(std::path::Path::new("设置.md")));
+        assert_eq!(s.reader.read(cx).value().as_str(), text);
+    });
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+}

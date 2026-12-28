@@ -1,6 +1,7 @@
 //! File search uses byte positions in the current editor buffer, or the visible
 //! projection of a diff. One hit per occurrence, even on the same line.
 use super::*;
+use alula_platform::i18n::tr;
 use gpui_component::input::RopeExt;
 
 // Fold during matching so every returned range still refers to the original
@@ -386,11 +387,11 @@ impl Workspace {
             self.matches.current + 1
         };
         let count = if self.matches.error.is_some() {
-            "正则无效".into()
+            tr("正则无效").into()
         } else if self.matches.query.text.is_empty() {
             String::new()
         } else if total == 0 {
-            "无匹配".into()
+            tr("无匹配").into()
         } else {
             format!("{n} / {total}")
         };
@@ -411,7 +412,7 @@ impl Workspace {
                     .small()
                     .ghost()
                     .label("Aa")
-                    .tooltip("区分大小写")
+                    .tooltip(tr("区分大小写"))
                     .selected(self.settings.file_case_sensitive)
                     .on_click(cx.listener(|s, _, w, cx| {
                         s.settings.file_case_sensitive = !s.settings.file_case_sensitive;
@@ -422,11 +423,16 @@ impl Workspace {
             )
             .children(
                 [
-                    ("file-find-word", "全词", "只匹配完整单词", self.file_word),
+                    (
+                        "file-find-word",
+                        tr("全词"),
+                        tr("只匹配完整单词"),
+                        self.file_word,
+                    ),
                     (
                         "file-find-regex",
                         ".*",
-                        "正则表达式 · 按行匹配",
+                        tr("正则表达式 · 按行匹配"),
                         self.file_regex,
                     ),
                 ]
@@ -466,8 +472,8 @@ impl Workspace {
             )
             .children(
                 [
-                    ("file-find-prev", "上一个", false),
-                    ("file-find-next", "下一个", true),
+                    ("file-find-prev", tr("上一个"), false),
+                    ("file-find-next", tr("下一个"), true),
                 ]
                 .map(|(id, label, next)| {
                     Button::new(id)
@@ -482,7 +488,7 @@ impl Workspace {
                 Button::new("file-find-close")
                     .debug_selector(|| "file-find-close".into())
                     .small()
-                    .label("关闭")
+                    .label(tr("关闭"))
                     .on_click(cx.listener(|s, _, w, cx| s.close_find(w, cx))),
             )
             .into_any_element()

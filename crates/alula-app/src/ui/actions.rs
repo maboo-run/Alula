@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 impl Dialog {
     pub(super) fn is_commit(self) -> bool {
@@ -74,11 +76,15 @@ impl Workspace {
             return;
         }
         self.operation(
-            if stage { "暂存" } else { "取消暂存" },
+            if stage {
+                tr("暂存")
+            } else {
+                tr("取消暂存")
+            },
             move |r| {
                 anyhow::ensure!(
                     r.status()?.contains(&change),
-                    "文件状态已改变，请刷新后重试"
+                    tr("文件状态已改变，请刷新后重试")
                 );
                 if stage {
                     r.stage(&change.path)
@@ -114,7 +120,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.has_any_edits(cx) && kind != OperationKind::SaveMerge {
-            self.status = "执行 Git 操作前，请先保存或取消编辑".into();
+            self.status = tr("执行 Git 操作前，请先保存或取消编辑").into();
             cx.notify();
             return;
         }
@@ -153,9 +159,9 @@ impl Workspace {
         let mut n = 1;
         loop {
             let path = dir.join(if n == 1 {
-                "未命名.md".to_owned()
+                tr("未命名.md").to_owned()
             } else {
-                format!("未命名 {n}.md")
+                tf!("未命名 {n}.md", "Untitled {n}.md")
             });
             if !self.source_dirty(&path) {
                 match alula_code::create_project_file(root, &path) {
@@ -167,7 +173,7 @@ impl Workspace {
                         if e.downcast_ref::<std::io::Error>()
                             .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) => {}
                     Err(e) => {
-                        self.status = format!("新建文件失败 · {e}");
+                        self.status = tf!("新建文件失败 · {e}", "Couldn’t create file · {e}");
                         cx.notify();
                         return;
                     }
@@ -271,7 +277,7 @@ impl Workspace {
             return;
         }
         if dialog == Dialog::Commit && !self.commit_ready() {
-            self.status = "请先解决冲突并暂存改动".into();
+            self.status = tr("请先解决冲突并暂存改动").into();
             cx.notify();
             return;
         }
@@ -288,16 +294,16 @@ impl Workspace {
                 .multi_line(!dialog.single_line())
                 .placeholder(
                     match dialog {
-                        Dialog::OpenPath => "绝对路径、~/ 路径或本地 file:// 地址",
-                        Dialog::GoLine => "输入行号，如 128",
-                        Dialog::NewFile => "文件名或相对路径",
-                        Dialog::NewFolder => "文件夹名或相对路径",
-                        Dialog::RenameFile => "新文件名",
-                        Dialog::SaveScheme(_) => "配色方案名称",
-                        Dialog::Branch => "分支名称",
-                        Dialog::Stash => "贮藏说明",
-                        Dialog::Bookmark => "书签备注",
-                        _ => "提交说明",
+                        Dialog::OpenPath => tr("绝对路径、~/ 路径或本地 file:// 地址"),
+                        Dialog::GoLine => tr("输入行号，如 128"),
+                        Dialog::NewFile => tr("文件名或相对路径"),
+                        Dialog::NewFolder => tr("文件夹名或相对路径"),
+                        Dialog::RenameFile => tr("新文件名"),
+                        Dialog::SaveScheme(_) => tr("配色方案名称"),
+                        Dialog::Branch => tr("分支名称"),
+                        Dialog::Stash => tr("贮藏说明"),
+                        Dialog::Bookmark => tr("书签备注"),
+                        _ => tr("提交说明"),
                     }
                     .to_owned(),
                 )
@@ -373,7 +379,7 @@ impl Workspace {
                 || name.ends_with('/')
                 || matches!(name.rsplit('/').next(), Some("." | ".."))
             {
-                self.tools.creation_error = Some("请填写有效名称".into());
+                self.tools.creation_error = Some(tr("请填写有效名称").into());
                 cx.notify();
                 return;
             }
@@ -389,7 +395,10 @@ impl Workspace {
                 self.reveal_tree_path(&path, cx);
                 self.refresh_tree_info(cx);
                 self.close_dialog(window, cx);
-                self.toast(format!("已新建文件夹 /{}", path.display()), cx);
+                self.toast(
+                    tf!("已新建文件夹 /{}", "Created folder /{}", path.display()),
+                    cx,
+                );
                 return;
             }
             if path.extension().is_none()
@@ -401,7 +410,7 @@ impl Workspace {
             }
             if media::supported(&path) {
                 self.tools.creation_error =
-                    Some("新建的是空文本文件，请使用文本或源码扩展名".into());
+                    Some(tr("新建的是空文本文件，请使用文本或源码扩展名").into());
                 cx.notify();
                 return;
             }
@@ -414,15 +423,15 @@ impl Workspace {
             return;
         }
         if self.dialog != Dialog::Bookmark && text.trim().is_empty() {
-            self.status = "请填写内容".into();
+            self.status = tr("请填写内容").into();
             if self.dialog.is_commit() {
-                self.tools.creation_error = Some("请填写提交说明".into());
+                self.tools.creation_error = Some(tr("请填写提交说明").into());
                 cx.notify();
             }
             return;
         }
         if self.dialog == Dialog::GoLine && text.trim().parse::<u32>().unwrap_or(0) == 0 {
-            self.status = "请输入从 1 开始的行号".into();
+            self.status = tr("请输入从 1 开始的行号").into();
             cx.notify();
             return;
         }
@@ -455,7 +464,7 @@ impl Workspace {
                             );
                             self.motion.locate(Some(self.display.rows[i].0));
                         } else {
-                            self.status = "行号超出文件范围".into();
+                            self.status = tr("行号超出文件范围").into();
                         }
                         self.focus.focus(window);
                     } else {
@@ -478,7 +487,7 @@ impl Workspace {
                         self.record_reader_move(false, from, cx);
                     }
                 } else {
-                    self.status = "请输入有效行号".into();
+                    self.status = tr("请输入有效行号").into();
                 }
                 cx.notify();
             }
@@ -488,21 +497,23 @@ impl Workspace {
                 {
                     let expected = self.content.clone();
                     self.run_operation(
-                        "提交当前文件",
+                        tr("提交当前文件"),
                         OperationKind::CommitDialog(kind),
                         move |r| r.commit_file(&path, expected.as_bytes(), &text),
                         cx,
                     )
                 } else {
-                    self.status = "文件状态已变化，请重新核对改动".into();
+                    self.status = tr("文件状态已变化，请重新核对改动").into();
                 }
             }
             Dialog::Commit => self.commit_index(text, None, cx),
-            Dialog::Branch => {
-                self.operation("新建分支", move |r| r.branch_create(&text).map(|_| ()), cx)
-            }
+            Dialog::Branch => self.operation(
+                tr("新建分支"),
+                move |r| r.branch_create(&text).map(|_| ()),
+                cx,
+            ),
             Dialog::Stash => {
-                self.operation("保存贮藏", move |r| r.stash_save(&text).map(|_| ()), cx)
+                self.operation(tr("保存贮藏"), move |r| r.stash_save(&text).map(|_| ()), cx)
             }
             _ => {}
         }
@@ -514,22 +525,22 @@ impl Workspace {
     pub(super) fn dialog_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let submitting = self.dialog.is_commit() && self.busy;
         let title = match self.dialog {
-            Dialog::Commit => "提交暂存区",
-            Dialog::CommitFile => "提交当前文件的全部未暂存修改",
-            Dialog::Branch => "新建分支",
-            Dialog::Stash => "保存贮藏",
-            Dialog::NewFile => "指定名称新建文件",
-            Dialog::NewFolder => "新建文件夹",
-            Dialog::RenameFile => "重命名文件",
+            Dialog::Commit => tr("提交暂存区"),
+            Dialog::CommitFile => tr("提交当前文件的全部未暂存修改"),
+            Dialog::Branch => tr("新建分支"),
+            Dialog::Stash => tr("保存贮藏"),
+            Dialog::NewFile => tr("指定名称新建文件"),
+            Dialog::NewFolder => tr("新建文件夹"),
+            Dialog::RenameFile => tr("重命名文件"),
             Dialog::SaveScheme(_)
                 if matches!(self.scheme_draft, Some(colors::SchemeDraft::Rename(_))) =>
             {
-                "重命名配色方案"
+                tr("重命名配色方案")
             }
-            Dialog::SaveScheme(_) => "另存为新配色方案",
-            Dialog::GoLine => "跳转行号",
-            Dialog::OpenPath => "指定项目或文件路径",
-            Dialog::Bookmark => "书签备注",
+            Dialog::SaveScheme(_) => tr("另存为新配色方案"),
+            Dialog::GoLine => tr("跳转行号"),
+            Dialog::OpenPath => tr("指定项目或文件路径"),
+            Dialog::Bookmark => tr("书签备注"),
             _ => "Operation",
         };
         prompt::backdrop()
@@ -553,8 +564,9 @@ impl Workspace {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!(
+                                .child(tf!(
                                     "将提交暂存区内的 {} 个文件，不包含未暂存的修改",
+                                    "Staged files to commit: {}. Unstaged changes are excluded",
                                     self.change_counts().1
                                 )),
                         )
@@ -573,7 +585,11 @@ impl Workspace {
                                 .debug_selector(|| "rename-file".into())
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!("原文件 /{}", self.tools.rename_path.display())),
+                                .child(tf!(
+                                    "原文件 /{}",
+                                    "Original file /{}",
+                                    self.tools.rename_path.display()
+                                )),
                         )
                     })
                     .child(
@@ -601,11 +617,12 @@ impl Workspace {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
+                                    .child(tf!(
                                         "目录 /{}{}",
+                                        "Folder /{}{}",
                                         self.tools.creation_dir.display(),
                                         if self.dialog == Dialog::NewFile {
-                                            " · 省略扩展名时添加 .md"
+                                            tr(" · 省略扩展名时添加 .md")
                                         } else {
                                             ""
                                         }
@@ -646,7 +663,7 @@ impl Workspace {
                                     .small()
                                     .disabled(submitting)
                                     .debug_selector(|| "cancel-dialog".into())
-                                    .label("取消")
+                                    .label(tr("取消"))
                                     .on_click(cx.listener(|s, _, w, cx| s.close_dialog(w, cx))),
                             )
                             .child(
@@ -654,18 +671,18 @@ impl Workspace {
                                     .small()
                                     .debug_selector(|| "submit-dialog".into())
                                     .label(if submitting {
-                                        "提交中…"
+                                        tr("提交中…")
                                     } else if matches!(self.dialog, Dialog::SaveScheme(_)) {
-                                        "保存"
+                                        tr("保存")
                                     } else if self.dialog == Dialog::Bookmark {
-                                        "保存备注"
+                                        tr("保存备注")
                                     } else {
-                                        "确认"
+                                        tr("确认")
                                     })
                                     .tooltip(if self.dialog.single_line() {
-                                        "回车确认"
+                                        tr("回车确认")
                                     } else {
-                                        "⌘↵ 确认"
+                                        tr("⌘↵ 确认")
                                     })
                                     .primary()
                                     .disabled(

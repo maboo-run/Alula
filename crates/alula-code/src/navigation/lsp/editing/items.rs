@@ -1,4 +1,5 @@
 use super::*;
+use alula_platform::i18n::tr;
 
 #[derive(Debug)]
 pub struct Completion {
@@ -240,7 +241,7 @@ pub(super) fn apply_edits(
     edits: &Value,
     spans: Option<&[Range<usize>]>,
 ) -> Result<(String, usize)> {
-    let invalid = "无效的格式化结果";
+    let invalid = tr("无效的格式化结果");
     ensure!(
         text.is_char_boundary(at) && body.is_char_boundary(at),
         invalid

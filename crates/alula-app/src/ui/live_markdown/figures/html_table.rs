@@ -1,6 +1,7 @@
 //! The live editor and the read-only SVG renderer share one bounded layout.
 //! Only cell text is projected. No raw attributes or foreign tags enter SVG.
 use super::super::{Style, charts::escape, embeds};
+use alula_platform::i18n::tr;
 use anyhow::{Result, ensure};
 use markdown::mdast::AlignKind;
 use roxmltree::Node;
@@ -165,7 +166,7 @@ fn span(cell: Node<'_, '_>, name: &str, limit: usize) -> Result<usize> {
         .attributes()
         .find(|a| a.name().eq_ignore_ascii_case(name))
         .map_or(Ok(1), |a| a.value().trim().parse::<usize>())?;
-    ensure!((1..=limit).contains(&n), INVALID);
+    ensure!((1..=limit).contains(&n), tr(INVALID));
     Ok(n)
 }
 
@@ -354,7 +355,7 @@ impl SourceMap {
 }
 
 pub(in crate::ui) fn layout(text: &str) -> Result<Layout> {
-    ensure!(text.len() <= MAX_BYTES, INVALID);
+    ensure!(text.len() <= MAX_BYTES, tr(INVALID));
     let (normalized, source) = SourceMap::normalize(text);
     let doc = roxmltree::Document::parse_with_options(
         &normalized,
@@ -366,17 +367,17 @@ pub(in crate::ui) fn layout(text: &str) -> Result<Layout> {
     let table = doc.root_element();
     ensure!(
         table.tag_name().name().eq_ignore_ascii_case("table"),
-        INVALID
+        tr(INVALID)
     );
     let mut rows = Vec::new();
     for group in table.children().filter(Node::is_element) {
         match group.tag_name().name().to_ascii_lowercase().as_str() {
             "tr" => rows.push(group),
             "thead" | "tbody" | "tfoot" => rows.extend(group.children().filter(Node::is_element)),
-            _ => anyhow::bail!(INVALID),
+            _ => anyhow::bail!(tr(INVALID)),
         }
     }
-    ensure!((1..=MAX_ROWS).contains(&rows.len()), INVALID);
+    ensure!((1..=MAX_ROWS).contains(&rows.len()), tr(INVALID));
     let mut widths = Vec::new();
     let mut heights = vec![34; rows.len()];
     let mut cells = Vec::new();
@@ -384,20 +385,23 @@ pub(in crate::ui) fn layout(text: &str) -> Result<Layout> {
     // sparse allocation based on untrusted colspan/rowspan values.
     let mut occupied = [0usize; MAX_COLS];
     for (r, row) in rows.iter().enumerate() {
-        ensure!(row.tag_name().name().eq_ignore_ascii_case("tr"), INVALID);
+        ensure!(
+            row.tag_name().name().eq_ignore_ascii_case("tr"),
+            tr(INVALID)
+        );
         let mut c = 0;
         for cell in row.children().filter(Node::is_element) {
             let header = cell.tag_name().name().eq_ignore_ascii_case("th");
             ensure!(
                 header || cell.tag_name().name().eq_ignore_ascii_case("td"),
-                INVALID
+                tr(INVALID)
             );
             while c < MAX_COLS && occupied[c] > r {
                 c += 1;
             }
             let h = span(cell, "rowspan", rows.len() - r)?;
             let w = span(cell, "colspan", MAX_COLS - c)?;
-            ensure!(occupied[c..c + w].iter().all(|&end| end <= r), INVALID);
+            ensure!(occupied[c..c + w].iter().all(|&end| end <= r), tr(INVALID));
             occupied[c..c + w].fill(r + h);
             let label = label::parse(cell, &source, text)?;
             let lines = Lines::wrap(&label.text, &label.rich, w);
@@ -414,13 +418,15 @@ pub(in crate::ui) fn layout(text: &str) -> Result<Layout> {
                 html.get(..3).is_some_and(
                     |tag| tag.eq_ignore_ascii_case("<th") || tag.eq_ignore_ascii_case("<td")
                 ),
-                INVALID
+                tr(INVALID)
             );
             let content = if html.ends_with("/>") {
                 element.end - 2..element.end - 2
             } else {
-                let close =
-                    element.start + html.rfind("</").ok_or_else(|| anyhow::anyhow!(INVALID))?;
+                let close = element.start
+                    + html
+                        .rfind("</")
+                        .ok_or_else(|| anyhow::anyhow!(tr(INVALID)))?;
                 let open = cell
                     .first_child()
                     .map_or(close, |n| source.range(n.range()).start);
@@ -460,12 +466,12 @@ pub(in crate::ui) fn layout(text: &str) -> Result<Layout> {
             c += w;
         }
     }
-    ensure!(!cells.is_empty(), INVALID);
+    ensure!(!cells.is_empty(), tr(INVALID));
     let x = offsets(&widths);
     let y = offsets(&heights);
     let width = x.last().unwrap() + 1;
     let height = y.last().unwrap() + 1;
-    ensure!(width <= 4096 && height <= 4096, "表格过大，请查看源码");
+    ensure!(width <= 4096 && height <= 4096, tr("表格过大，请查看源码"));
     let rows = rows.iter().map(|r| source.range(r.range())).collect();
     Ok(Layout {
         cells,
@@ -513,7 +519,7 @@ pub(super) fn svg(text: &str, dark: bool) -> Result<String> {
                 .and_then(|r| r.image.as_ref())
                 .map_or(line.as_str(), |image| {
                     if image.alt.is_empty() {
-                        "图片"
+                        tr("图片")
                     } else {
                         &image.alt
                     }

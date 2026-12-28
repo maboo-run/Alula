@@ -2,6 +2,8 @@
 //! editor or changes its tabs, scroll position, history or hunk selection.
 use super::*;
 use alula_core::BranchReview;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 #[derive(Default)]
 pub(super) struct Transfer {
@@ -66,15 +68,15 @@ impl Request {
                 let diff = r.diff(&target, &path)?;
                 let mut authors = r.file_authors(&target, &path).unwrap_or_default();
                 if diff.old.is_none() {
-                    authors[0] = "无此文件".into()
+                    authors[0] = tr("无此文件").into()
                 }
                 if diff.new.is_none() {
-                    authors[1] = "无此文件".into()
+                    authors[1] = tr("无此文件").into()
                 }
                 let before = String::from_utf8(diff.old.unwrap_or_default())
-                    .map_err(|_| anyhow::anyhow!("二进制文件无法显示文本差异"))?;
+                    .map_err(|_| anyhow::anyhow!(tr("二进制文件无法显示文本差异")))?;
                 let after = String::from_utf8(diff.new.unwrap_or_default())
-                    .map_err(|_| anyhow::anyhow!("二进制文件无法显示文本差异"))?;
+                    .map_err(|_| anyhow::anyhow!(tr("二进制文件无法显示文本差异")))?;
                 Reply::Preview(
                     alula_code::highlighted_diff(&path, &before, &after, stop)?,
                     authors,
@@ -105,48 +107,65 @@ impl Transfer {
     }
     fn label(&self) -> &'static str {
         match self.mode {
-            Direction::Pull => "拉取",
-            Direction::Push => "推送",
+            Direction::Pull => tr("拉取"),
+            Direction::Push => tr("推送"),
         }
     }
     fn summary(&self) -> String {
         let Some(plan) = &self.plan else {
             return if self.loading {
                 if self.mode == Direction::Pull {
-                    "正在获取上游更新…"
+                    tr("正在获取上游更新…")
                 } else {
-                    "正在核对分支…"
+                    tr("正在核对分支…")
                 }
             } else {
-                "暂时无法审阅"
+                tr("暂时无法审阅")
             }
             .into();
         };
         let c = &plan.comparison;
         if c.behind > 0 && c.ahead > 0 {
-            return format!(
+            return tf!(
                 "分支已分叉，领先 {}，落后 {}。请先合并或变基。",
-                c.ahead, c.behind
+                "Branches diverged ({} ahead, {} behind). Merge or rebase first.",
+                c.ahead,
+                c.behind
             );
         }
         if let Some(path) = plan.overlaps.first() {
-            return format!(
+            return tf!(
                 "本地改动与更新重叠（{} 个文件），请先提交或贮藏 {}",
+                "Local changes overlap incoming changes (files: {}). Commit or stash {} first",
                 plan.overlaps.len(),
                 path.display()
             );
         }
         if c.ahead == 0 && c.behind == 0 {
-            return "本地与跟踪分支一致".into();
+            return tr("本地与跟踪分支一致").into();
         }
         match self.mode {
-            Direction::Pull if c.behind == 0 => format!("本地领先 {} 个提交，无需拉取", c.ahead),
-            Direction::Pull => format!(
-                "可快进 {} 个提交  ·  本地 {} 个文件有改动",
-                c.behind, plan.local_changes
+            Direction::Pull if c.behind == 0 => tf!(
+                "本地领先 {} 个提交，无需拉取",
+                "Local branch is {} ahead. No pull needed",
+                c.ahead
             ),
-            Direction::Push if c.ahead == 0 => format!("本地落后 {} 个提交，请先拉取", c.behind),
-            Direction::Push => format!("待推送 {} 个提交  ·  按本地跟踪记录核对", plan.count()),
+            Direction::Pull => tf!(
+                "可快进 {} 个提交  ·  本地 {} 个文件有改动",
+                "Fast-forward by {} · Locally changed files: {}",
+                c.behind,
+                plan.local_changes
+            ),
+            Direction::Push if c.ahead == 0 => tf!(
+                "本地落后 {} 个提交，请先拉取",
+                "Local branch is {} behind. Pull first",
+                c.behind
+            ),
+            Direction::Push => tf!(
+                "待推送 {} 个提交  ·  按本地跟踪记录核对",
+                "Commits to push: {} · Based on local tracking data",
+                plan.count()
+            ),
         }
     }
 }
@@ -256,7 +275,7 @@ impl Workspace {
         match plan.direction {
             Direction::Push => {
                 self.run_operation(
-                    "推送",
+                    tr("推送"),
                     OperationKind::Push(self.remote.serial),
                     move |r| r.push_reviewed(&plan),
                     cx,
@@ -266,7 +285,7 @@ impl Workspace {
             }
             Direction::Pull => {
                 self.close_overlay(w, cx);
-                self.operation("拉取", move |r| r.pull_reviewed(&plan), cx);
+                self.operation(tr("拉取"), move |r| r.pull_reviewed(&plan), cx);
             }
         }
     }
@@ -340,7 +359,11 @@ impl Workspace {
     pub(super) fn transfer_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = &self.remote;
         let pull = state.mode == Direction::Pull;
-        let title = if pull { "拉取  Pull" } else { "推送  Push" };
+        let title = if pull {
+            tr("拉取  Pull")
+        } else {
+            tr("推送  Push")
+        };
         let muted = cx.theme().muted_foreground;
         let accent = cx.theme().primary;
         let count = state.plan.as_ref().map_or(0, |p| p.count());
@@ -385,7 +408,7 @@ impl Workspace {
                     .ghost()
                     .small()
                     .icon(IconName::Close)
-                    .tooltip("关闭 · Esc")
+                    .tooltip(tr("关闭 · Esc"))
                     .on_click(cx.listener(|s, _, w, cx| s.close_overlay(w, cx))),
             );
         let card = popover_card(cx)
@@ -413,8 +436,8 @@ impl Workspace {
                         .child(div().text_xs().text_color(muted).child(label))
                         .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
                 };
-                let local = branch(local, "本地");
-                let remote = branch(upstream, "上游");
+                let local = branch(local, tr("本地"));
+                let remote = branch(upstream, tr("上游"));
                 let (from, to) = if pull {
                     (remote, local)
                 } else {
@@ -446,9 +469,9 @@ impl Workspace {
                                 .small()
                                 .ghost()
                                 .tooltip(if self.settings.transfer_sidebar_collapsed {
-                                    "展开提交列表"
+                                    tr("展开提交列表")
                                 } else {
-                                    "收起提交列表"
+                                    tr("收起提交列表")
                                 })
                                 .on_click(cx.listener(|s, _, _, cx| s.toggle_sidebar(cx))),
                         )
@@ -477,7 +500,10 @@ impl Workspace {
                                 |d| d.text_color(rgb(0xc37b26)),
                             )
                             .child(if state.applying {
-                                format!("正在推送 {count} 个提交，请等待 Git 返回结果…")
+                                tf!(
+                                    "正在推送 {count} 个提交，请等待 Git 返回结果…",
+                                    "Pushing commits ({count}). Waiting for Git…"
+                                )
                             } else {
                                 state.error.clone().unwrap_or_else(|| state.summary())
                             }),
@@ -488,8 +514,8 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(refresh_icon())
-                            .label("刷新")
-                            .tooltip("Fetch 并重新计算提交范围")
+                            .label(tr("刷新"))
+                            .tooltip(tr("Fetch 并重新计算提交范围"))
                             .disabled(state.loading || state.applying)
                             .on_click(cx.listener(|s, _, _, cx| {
                                 if s.remote.applying {
@@ -524,9 +550,9 @@ impl Workspace {
                             .text_color(muted)
                             .text_xs()
                             .child(if pull {
-                                "仅快进到已审阅的提交，不自动贮藏本地修改"
+                                tr("仅快进到已审阅的提交，不自动贮藏本地修改")
                             } else {
-                                "只推送已提交的内容，不包含暂存区和工作树"
+                                tr("只推送已提交的内容，不包含暂存区和工作树")
                             }),
                     )
                     .when(!state.applying, |d| {
@@ -534,7 +560,7 @@ impl Workspace {
                             Button::new("transfer-cancel")
                                 .debug_selector(|| "transfer-cancel".into())
                                 .ghost()
-                                .label("取消")
+                                .label(tr("取消"))
                                 .on_click(cx.listener(|s, _, w, cx| s.close_overlay(w, cx))),
                         )
                     })
@@ -543,14 +569,14 @@ impl Workspace {
                             .debug_selector(|| "transfer-apply".into())
                             .primary()
                             .label(if state.applying {
-                                "推送中…".to_owned()
+                                tr("推送中…").to_owned()
                             } else if count > 0 {
-                                format!("{} {} 个提交", state.label(), count)
+                                tf!("{} {} 个提交", "{} Commits ({})", state.label(), count)
                             } else {
                                 state.label().to_owned()
                             })
                             .disabled(!state.ready() || self.busy)
-                            .tooltip("确认全部提交 · ⌘ Enter")
+                            .tooltip(tr("确认全部提交 · ⌘ Enter"))
                             .on_click(cx.listener(|s, _, w, cx| s.transfer_accept(w, cx))),
                     ),
             );
@@ -590,7 +616,10 @@ impl Workspace {
                         range
                             .map(|i| {
                                 let (subject, meta) = if i == 0 {
-                                    ("全部提交".to_string(), "合并查看文件变化".to_string())
+                                    (
+                                        tr("全部提交").to_string(),
+                                        tr("合并查看文件变化").to_string(),
+                                    )
                                 } else {
                                     let c = &s.remote.commits[i - 1];
                                     (c.subject.clone(), format!("{:.8}  {}", c.id, c.author))
@@ -638,7 +667,7 @@ impl Workspace {
     fn transfer_files(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = &self.remote;
         let heading = if state.selected == 0 {
-            "全部改动".into()
+            tr("全部改动").into()
         } else {
             format!("{:.8}", state.commits[state.selected - 1].id)
         };
@@ -653,23 +682,22 @@ impl Workspace {
                     .flex()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .child(format!("{heading} · {} 个文件", state.files.len())),
-                    )
+                    .child(div().flex_1().truncate().child(tf!(
+                        "{heading} · {} 个文件",
+                        "{heading} · Files: {}",
+                        state.files.len()
+                    )))
                     .child(if state.loading {
-                        "正在读取…"
+                        tr("正在读取…")
                     } else {
-                        "选择文件查看差异"
+                        tr("选择文件查看差异")
                     }),
             )
             .when(state.files.is_empty() && !state.loading, |d| {
                 d.child(
                     div()
                         .text_color(cx.theme().muted_foreground)
-                        .child("此范围没有文件变化"),
+                        .child(tr("此范围没有文件变化")),
                 )
             })
             .child(
@@ -745,8 +773,8 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::ArrowLeft)
-                            .label("文件列表")
-                            .tooltip("返回 · Esc")
+                            .label(tr("文件列表"))
+                            .tooltip(tr("返回 · Esc"))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.remote.diff = None;
                                 s.remote.display = Default::default();
@@ -759,11 +787,11 @@ impl Workspace {
                             .small()
                             .ghost()
                             .label(if state.display.unified {
-                                "单栏"
+                                tr("单栏")
                             } else {
-                                "并排"
+                                tr("并排")
                             })
-                            .tooltip("切换单栏或并排差异")
+                            .tooltip(tr("切换单栏或并排差异"))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 if let Some(rows) = s.remote.diff.as_ref() {
                                     s.remote
@@ -778,9 +806,11 @@ impl Workspace {
                             .text_xs()
                             .pr_2()
                             .text_color(cx.theme().muted_foreground)
-                            .child(format!(
+                            .child(tf!(
                                 "修改前 · {}   →   修改后 · {}",
-                                state.authors[0], state.authors[1]
+                                "Before · {}   →   After · {}",
+                                state.authors[0],
+                                state.authors[1]
                             )),
                     ),
             )

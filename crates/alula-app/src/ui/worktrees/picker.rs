@@ -1,5 +1,6 @@
 use super::*;
 use alula_core::RefKind;
+use alula_platform::i18n::tr;
 
 pub(super) struct Picker {
     query: Entity<InputState>,
@@ -23,23 +24,23 @@ impl Workspace {
         };
         let mut entries = Vec::new();
         if form.new_branch {
-            entries.push(("当前", "HEAD".to_owned()));
+            entries.push((tr("当前"), "HEAD".to_owned()));
         }
         for r in &snap.refs {
             let kind = match r.kind {
-                RefKind::Local => "本地",
+                RefKind::Local => tr("本地"),
                 _ if !form.new_branch => continue,
-                RefKind::Remote => "远程",
-                RefKind::Tag => "标签",
+                RefKind::Remote => tr("远程"),
+                RefKind::Tag => tr("标签"),
             };
             // Keep qualified starting refs so identically named branches and tags
             // cannot change the commit Git resolves.
             entries.push((kind, r.name.clone()));
         }
         let placeholder = if form.new_branch {
-            "搜索本地分支、远程分支或标签"
+            tr("搜索本地分支、远程分支或标签")
         } else {
-            "搜索本地分支"
+            tr("搜索本地分支")
         };
         let query = cx.new(|cx| InputState::new(w, cx).placeholder(placeholder));
         let subscription = cx.subscribe(&query, |s, query, event, cx| {
@@ -189,7 +190,7 @@ impl Workspace {
                             .debug_selector(|| "tree-no-refs".into())
                             .p_3()
                             .text_color(cx.theme().muted_foreground)
-                            .child("没有匹配结果"),
+                            .child(tr("没有匹配结果")),
                     )
                 },
                 |d| {
@@ -203,7 +204,7 @@ impl Workspace {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("↑ ↓ 选择    回车确认    Esc 返回"),
+                    .child(tr("↑ ↓ 选择    回车确认    Esc 返回")),
             )
     }
 }

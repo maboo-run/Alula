@@ -1,5 +1,6 @@
 //! The view engine owns timing curves. GPUI lays out and hit-tests the same
 //! clipped panel and only requests another frame while something is moving.
+use alula_platform::i18n::tr;
 mod popup;
 use super::*;
 use alula_view::Transition;
@@ -266,7 +267,7 @@ impl Workspace {
                     self.terminal.shell = alula_platform::detect_shell()
                         .ok()
                         .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
-                        .unwrap_or_else(|| "终端".into());
+                        .unwrap_or_else(|| tr("终端").into());
                 }
                 self.terminal.tabs.push(t);
                 self.terminal.scroll.scroll_to_item(self.terminal.active);
@@ -343,7 +344,7 @@ impl Workspace {
                                     if tab.read(cx).is_active() {
                                         ""
                                     } else {
-                                        " · 已退出"
+                                        tr(" · 已退出")
                                     }
                                 );
                                 tabs::strip_tab(
@@ -365,7 +366,7 @@ impl Workspace {
                                         .xsmall()
                                         .ghost()
                                         .icon(IconName::Close)
-                                        .tooltip("关闭终端")
+                                        .tooltip(tr("关闭终端"))
                                         .on_click(cx.listener(move |s, _, w, cx| {
                                             cx.stop_propagation();
                                             s.remove_terminal(&tab, w, cx)
@@ -379,7 +380,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::Plus)
-                            .tooltip("在当前项目新建终端")
+                            .tooltip(tr("在当前项目新建终端"))
                             .on_click(cx.listener(|s, _, w, cx| s.new_terminal(w, cx))),
                     )
                     .child(div().flex_1())
@@ -393,9 +394,9 @@ impl Workspace {
                                 IconName::PanelRight
                             })
                             .tooltip(if right {
-                                "停靠到底部"
+                                tr("停靠到底部")
                             } else {
-                                "停靠到右侧"
+                                tr("停靠到右侧")
                             })
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.terminal_maximized = false;
@@ -413,7 +414,7 @@ impl Workspace {
                             } else {
                                 IconName::Maximize
                             })
-                            .tooltip("展开或还原终端")
+                            .tooltip(tr("展开或还原终端"))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.terminal_maximized = !s.terminal_maximized;
                                 cx.notify()
@@ -424,7 +425,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::ChevronDown)
-                            .tooltip("收起终端，保留当前会话")
+                            .tooltip(tr("收起终端，保留当前会话"))
                             .on_click(cx.listener(|s, _, w, cx| s.toggle_terminal(w, cx))),
                     ),
             )

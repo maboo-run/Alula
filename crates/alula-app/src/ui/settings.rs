@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod catalog;
 pub(super) use catalog::Section;
 use catalog::{Control, Group, Item};
@@ -62,6 +64,15 @@ impl Workspace {
             self.clear_color_input(w, cx);
         }
         match id {
+            "ui-language" => {
+                gpui_component::set_locale(self.settings.ui_language.apply());
+                self.refresh_placeholders(w, cx);
+                self.refresh_tool_placeholders(w, cx);
+                self.save_settings();
+                crate::install_menus(&self.shortcut_runtime, cx);
+                cx.refresh_windows();
+                return;
+            }
             "file-case-sensitive" => self.matches.invalidate(),
             "search-clear-minutes" => {
                 self.expire_search_query(cx.background_executor().now(), w, cx)
@@ -239,7 +250,7 @@ impl Workspace {
                     Button::new((id, i))
                         .debug_selector(|| format!("{id}-{i}"))
                         .small()
-                        .label(label)
+                        .label(tr(label))
                         .selected(i == value)
                         .on_click(cx.listener(change(set, i)))
                 }))
@@ -250,9 +261,9 @@ impl Workspace {
             Control::Step(value, min, max, increment, unit, set) => {
                 let n = value.clamp(min, max);
                 let zero = if matches!(id, "refresh-seconds" | "search-clear-minutes") {
-                    "关闭"
+                    tr("已关闭")
                 } else {
-                    "不限制"
+                    tr("不限制")
                 };
                 let step = |add: bool, cx: &mut Context<Self>| {
                     Button::new((id, usize::from(add)))
@@ -289,9 +300,12 @@ impl Workspace {
                             .when(id.starts_with("lsp-"), |b| b.w(rems(6.5)))
                             .debug_selector(|| format!("{id}-number"))
                             .tooltip(if min == 0 {
-                                format!("输入 {min}–{max}，0 表示{zero}")
+                                tf!(
+                                    "输入 {min}–{max}，0 表示{zero}",
+                                    "Enter {min}–{max}, 0 for {zero}"
+                                )
                             } else {
-                                format!("输入 {min}–{max}")
+                                tf!("输入 {min}–{max}", "Enter {min}–{max}")
                             })
                             .label(if n == 0 {
                                 zero.to_owned()
@@ -318,7 +332,11 @@ impl Workspace {
             Control::ClearRecent => Button::new(id)
                 .debug_selector(|| id.into())
                 .small()
-                .label(format!("清空 ({})", self.settings.recent_projects.len()))
+                .label(tf!(
+                    "清空 ({})",
+                    "Clear ({})",
+                    self.settings.recent_projects.len()
+                ))
                 .disabled(self.settings.recent_projects.is_empty())
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.settings.recent_projects.clear();
@@ -329,7 +347,7 @@ impl Workspace {
                 .into_any_element(),
             Control::ShowConfig => Button::new(id)
                 .small()
-                .label("显示设置文件")
+                .label(tr("显示设置文件"))
                 .icon(IconName::ExternalLink)
                 .disabled(self.settings_store.is_none())
                 .on_click(cx.listener(|s, _, _, cx| {
@@ -350,22 +368,22 @@ impl Workspace {
             .debug_selector(|| "copy-build".into())
             .small()
             .ghost()
-            .label(concat!("版本 ", env!("CARGO_PKG_VERSION")))
-            .tooltip("复制版本信息")
+            .label(format!("{}{}", tr("版本 "), env!("CARGO_PKG_VERSION")))
+            .tooltip(tr("复制版本信息"))
             .on_click(cx.listener(|s, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(
                     concat!("Alula ", env!("CARGO_PKG_VERSION")).into(),
                 ));
-                s.toast("已复制版本信息", cx);
+                s.toast(tr("已复制版本信息"), cx);
                 cx.notify();
             }));
         let check = Button::new("check-updates")
             .debug_selector(|| "check-updates".into())
             .small()
             .label(if self.updates.checking() {
-                "正在检查…"
+                tr("正在检查…")
             } else {
-                "检查更新"
+                tr("检查更新")
             })
             .disabled(self.updates.busy())
             .on_click(cx.listener(|s, _, _, cx| s.check_updates(false, cx)));
@@ -402,8 +420,8 @@ impl Workspace {
                     .w_full()
                     .max_w(px(480.))
                     .child(Self::preference_row(
-                        "自动检查更新",
-                        Some("启动时及每隔 24 小时检查 GitHub 正式版，下载前会询问你"),
+                        tr("自动检查更新"),
+                        Some(tr("启动时及每隔 24 小时检查 GitHub 正式版，下载前会询问你")),
                         automatic,
                         cx,
                     ))
@@ -417,7 +435,7 @@ impl Workspace {
                             .py_3()
                             .border_t_1()
                             .border_color(cx.theme().border)
-                            .child("开源许可")
+                            .child(tr("开源许可"))
                             .child(env!("CARGO_PKG_LICENSE")),
                     ),
             )
@@ -472,7 +490,7 @@ impl Workspace {
                 title.into()
             };
             let languages = section == Section::Languages && !searching;
-            let advanced = languages && title == catalog::ADVANCED;
+            let advanced = languages && title == tr(catalog::ADVANCED);
             let mut group_card = if advanced {
                 div().flex().flex_col()
             } else {
@@ -486,10 +504,19 @@ impl Workspace {
                 }
                 if searching {
                     let choices = match control {
-                        Control::Choice(_, labels, _) => labels.join(" "),
+                        Control::Choice(_, labels, _) => {
+                            labels.iter().copied().map(tr).collect::<Vec<_>>().join(" ")
+                        }
                         _ => String::new(),
                     };
-                    if !matches(&format!("{group} {label} {description} {id} {choices}")) {
+                    let aliases = if id == "ui-language" {
+                        "界面语言 跟随系统 language locale system"
+                    } else {
+                        ""
+                    };
+                    if !matches(&format!(
+                        "{group} {label} {description} {id} {choices} {aliases}"
+                    )) {
                         continue;
                     }
                 }
@@ -522,22 +549,24 @@ impl Workspace {
         for (section, keywords) in [
             (
                 Section::Languages,
-                "语言与工具链 SDK 语言服务器 LSP 自定义 扩展 配置 languages.json Go GOROOT GOPATH GOMODCACHE 工作区 模块缓存 依赖 gopls Python 虚拟环境 Pyright Java JDK jdtls PHP Intelephense C Clang GCC Rust rust-analyzer Node.js Vue JavaScript TypeScript JS TS JSX TSX 命令 参数 检测 勾选 选择 启用",
+                tr(
+                    "语言与工具链 SDK 语言服务器 LSP 自定义 扩展 配置 languages.json Go GOROOT GOPATH GOMODCACHE 工作区 模块缓存 依赖 gopls Python 虚拟环境 Pyright Java JDK jdtls PHP Intelephense C Clang GCC Rust rust-analyzer Node.js Vue JavaScript TypeScript JS TS JSX TSX 命令 参数 检测 勾选 选择 启用",
+                ),
             ),
             (
                 Section::Editor,
-                "编辑器 代码字体 语法配色方案 颜色 变量 常量 导入 JetBrains",
+                tr("编辑器 代码字体 语法配色方案 颜色 变量 常量 导入 JetBrains"),
             ),
             (
                 Section::Terminal,
-                "终端 配色方案 颜色 预览 ANSI 导入 JetBrains",
+                tr("终端 配色方案 颜色 预览 ANSI 导入 JetBrains"),
             ),
-            (Section::Git, "Git 身份 作者 提交人 可执行文件 路径"),
-            (Section::Keys, "快捷键 录制 重置"),
-            (Section::Logs, "日志 诊断 符号索引"),
+            (Section::Git, tr("Git 身份 作者 提交人 可执行文件 路径")),
+            (Section::Keys, tr("快捷键 录制 重置")),
+            (Section::Logs, tr("日志 诊断 符号索引")),
             (
                 Section::About,
-                "关于 版本 开源许可 MIT 检查更新 启动时自动检查更新",
+                tr("关于 版本 开源许可 MIT 检查更新 启动时自动检查更新"),
             ),
         ] {
             if searching && matches(keywords) {
@@ -547,9 +576,9 @@ impl Workspace {
                         .debug_selector(|| format!("find-{}", section.meta().0))
                         .mt_3()
                         .label(if section == Section::About {
-                            "关于  ›  版本、检查更新与开源许可".to_owned()
+                            tr("关于  ›  版本、检查更新与开源许可").to_owned()
                         } else if section == Section::Languages {
-                            "语言与工具链  ›  SDK 与语言服务器".to_owned()
+                            tr("语言与工具链  ›  SDK 与语言服务器").to_owned()
                         } else {
                             format!("{}  ›  {keywords}", section.meta().1)
                         })
@@ -569,7 +598,7 @@ impl Workspace {
                 // Keep custom sections stretched to the same column as catalog rows.
                 if matches!(page, Section::Editor | Section::Terminal) {
                     content = content
-                        .child(heading("配色与预览", cx))
+                        .child(heading(tr("配色与预览"), cx))
                         .child(card(cx).py_3().child(extra));
                 } else if page == Section::Languages {
                     content = content.child(extra);
@@ -581,17 +610,17 @@ impl Workspace {
         // Global results use the actual binding controls, independently of
         // any "changed only" filter or query left on the shortcuts page.
         if searching
-            && !matches("快捷键")
+            && !matches(tr("快捷键"))
             && let Some(rows) = self.shortcut_rows(&query, false, cx)
         {
             found = true;
             content = content
-                .child(heading("快捷键", cx))
+                .child(heading(tr("快捷键"), cx))
                 .child(card(cx).pb_2().child(rows));
         }
         if searching && !found {
             content = content.child(
-                heading("没有匹配的设置，试试「标签」或「字号」", cx)
+                heading(tr("没有匹配的设置，试试「标签」或「字号」"), cx)
                     .debug_selector(|| "settings-empty".into()),
             );
         }
@@ -676,12 +705,14 @@ impl Workspace {
                                     .gap_2()
                                     .py_3()
                                     .child(
-                                        div().text_color(cx.theme().muted_foreground).child("设置"),
+                                        div()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(tr("设置")),
                                     )
                                     .child(Icon::new(IconName::ChevronRight).small())
                                     .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(
                                         if searching {
-                                            "搜索结果"
+                                            tr("搜索结果")
                                         } else {
                                             page.meta().1
                                         },
@@ -690,7 +721,7 @@ impl Workspace {
                                         Button::new("back-workspace")
                                             .debug_selector(|| "back-workspace".into())
                                             .small()
-                                            .label("返回工作台")
+                                            .label(tr("返回工作台"))
                                             .on_click(cx.listener(|s, _, w, cx| {
                                                 s.settings_query
                                                     .update(cx, |i, cx| i.set_value("", w, cx));
@@ -734,14 +765,14 @@ impl Workspace {
                 div()
                     .mt_3()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("当前仓库的 Git 身份"),
+                    .child(tr("当前仓库的 Git 身份")),
             )
             .child(self.identity_rows(cx))
             .child(
                 div()
                     .mt_3()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Git 可执行文件"),
+                    .child(tr("Git 可执行文件")),
             )
             .child(
                 div()
@@ -751,13 +782,13 @@ impl Workspace {
                     .child(
                         Button::new("save-git")
                             .small()
-                            .label("保存")
+                            .label(tr("保存"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|s, _, _, cx| {
                                 let value = s.settings_git.read(cx).value().trim().to_owned();
                                 let path = PathBuf::from(&value);
                                 if !value.is_empty() && !alula_platform::is_executable(&path) {
-                                    s.warn_toast("请选择可执行文件的绝对路径", cx);
+                                    s.warn_toast(tr("请选择可执行文件的绝对路径"), cx);
                                 } else {
                                     s.settings.git_executable =
                                         if value.is_empty() { None } else { Some(path) };
@@ -773,7 +804,7 @@ impl Workspace {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("留空则自动查找系统 Git。"),
+                    .child(tr("留空则自动查找系统 Git。")),
             )
             .into_any_element()
     }

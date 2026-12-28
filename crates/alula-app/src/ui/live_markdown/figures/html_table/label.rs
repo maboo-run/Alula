@@ -1,6 +1,7 @@
 //! Project a cell into editable text, retaining exact source ranges for every
 //! leaf. Only a small set of inline tags has presentation or link semantics.
 use super::*;
+use alula_platform::i18n::tr;
 
 mod legacy;
 
@@ -32,7 +33,7 @@ fn attr<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
 
 fn picture(node: Node<'_, '_>) -> Result<embeds::Picture> {
     let url = attr(node, "src").unwrap_or_default();
-    ensure!(safe_url(url, true), "请检查合并表格中的图片地址");
+    ensure!(safe_url(url, true), tr("请检查合并表格中的图片地址"));
     let length = |name| {
         attr(node, name)?
             .trim()
@@ -109,7 +110,7 @@ impl Label {
         fmt: Format,
         depth: usize,
     ) -> Result<()> {
-        ensure!(depth <= 32, INVALID);
+        ensure!(depth <= 32, tr(INVALID));
         for child in node.children() {
             let range = map.range(child.range());
             if child.is_text() {
@@ -161,7 +162,7 @@ impl Label {
                     "sup" => nested.style.script = 1,
                     "sub" => nested.style.script = -1,
                     "span" | "small" => {}
-                    _ => anyhow::bail!("合并表格中包含不支持的内容"),
+                    _ => anyhow::bail!(tr("合并表格中包含不支持的内容")),
                 }
                 self.children(child, map, raw, nested, depth + 1)?;
             }

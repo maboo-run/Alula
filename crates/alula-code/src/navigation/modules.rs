@@ -6,6 +6,8 @@ use super::{
     toolchain::{HOST, env_dir, path_dirs},
 };
 use crate::read_text;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use std::{
     collections::HashMap,
     env,
@@ -28,7 +30,12 @@ pub struct MissingGoModule {
 
 impl std::fmt::Display for MissingGoModule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "请先下载 Go 依赖 {}@{}", self.module, self.version)
+        f.write_str(&tf!(
+            "请先下载 Go 依赖 {}@{}",
+            "Download Go dependency {}@{} first",
+            self.module,
+            self.version
+        ))
     }
 }
 impl std::error::Error for MissingGoModule {}
@@ -75,15 +82,15 @@ pub struct GoPaths {
 impl GoPaths {
     pub fn detect(source: Option<&SourceId>, custom: [Option<PathBuf>; 3]) -> Self {
         let mut paths = custom;
-        let mut sources = ["手动指定"; 3];
+        let mut sources = [tr("手动指定"); 3];
         for (i, key) in ["GOROOT", "GOPATH", "GOMODCACHE"].into_iter().enumerate() {
             if paths[i].is_some() {
                 continue;
             }
             sources[i] = if env::var_os(key).is_some() {
-                "环境变量"
+                tr("环境变量")
             } else {
-                "Go 用户配置"
+                tr("Go 用户配置")
             };
             paths[i] = go_setting(key)
                 .and_then(|p| {
@@ -98,11 +105,11 @@ impl GoPaths {
         if paths[0].is_none() {
             let sdk = source.map(preferred_sdk).unwrap_or_default();
             paths[0] = installed_sdk(&sdk);
-            sources[0] = "本机 SDK";
+            sources[0] = tr("本机 SDK");
         }
         if paths[1].is_none() {
             paths[1] = env::home_dir().map(|h| h.join("go"));
-            sources[1] = "默认工作区";
+            sources[1] = tr("默认工作区");
         }
         if paths[2].is_none() {
             paths[2] = paths[1].as_ref().map(|p| p.join("pkg/mod"));
@@ -503,7 +510,10 @@ impl Modules {
             }
             .into());
         }
-        anyhow::bail!("未找到已安装依赖 {import} 的源码")
+        anyhow::bail!(tf!(
+            "未找到已安装依赖 {import} 的源码",
+            "Source missing for installed dependency {import}"
+        ))
     }
 
     pub fn locate(&self, id: &SourceId, import: &str, paths: &GoPaths) -> Option<Package> {

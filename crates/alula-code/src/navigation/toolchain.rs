@@ -1,6 +1,8 @@
 //! Host rules shared by SDK discovery, server settings and launch. Never run
 //! a program to detect it or rely on a project's current directory.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use std::{borrow::Cow, env};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -41,7 +43,7 @@ impl Host {
     // In hand-entered Windows paths, backslashes are literal except before a
     // double quote. Always hand argv to Command directly.
     pub(super) fn split(self, line: &str) -> Result<Vec<String>> {
-        ensure!(!line.contains('\0'), "命令不能包含空字符");
+        ensure!(!line.contains('\0'), tr("命令不能包含空字符"));
         if self == Unix {
             return Ok(shell_words::split(line)?);
         }
@@ -86,7 +88,7 @@ impl Host {
             }
             started = true;
         }
-        ensure!(quote.is_none(), "命令中的引号不匹配");
+        ensure!(quote.is_none(), tr("命令中的引号不匹配"));
         if started {
             words.push(word);
         }
@@ -217,28 +219,33 @@ impl Host {
             return Ok(None);
         }
         let name = self.name(path);
-        let package = npm_package(&name).context("请选择可执行文件，不支持批处理脚本")?;
+        let package = npm_package(&name).context(tr("请选择可执行文件，不支持批处理脚本"))?;
         let prefix = path
             .parent()
-            .context("找不到 npm 安装目录")?
+            .context(tr("找不到 npm 安装目录"))?
             .canonicalize()?;
         let dir = prefix
             .join("node_modules")
             .join(package)
             .canonicalize()
-            .with_context(|| format!("找不到已安装的 npm 包 {package}"))?;
+            .with_context(|| {
+                tf!(
+                    "找不到已安装的 npm 包 {package}",
+                    "Installed npm package {package} not found"
+                )
+            })?;
         ensure!(
             dir.starts_with(&prefix) && outside(&dir, project),
-            "npm 包目录无效或位于项目内"
+            tr("npm 包目录无效或位于项目内")
         );
         let text = crate::read_text(&dir, Path::new("package.json"), 256 * 1024)?;
         let metadata: serde_json::Value = serde_json::from_str(&text)?;
-        ensure!(metadata["name"] == package, "npm 包名与启动程序不一致");
+        ensure!(metadata["name"] == package, tr("npm 包名与启动程序不一致"));
         let bin = &metadata["bin"];
         let entry = bin
             .as_str()
             .or_else(|| bin[name.as_ref()].as_str())
-            .context("缺少 npm 启动入口")?;
+            .context(tr("缺少 npm 启动入口"))?;
         let relative = Path::new(entry.strip_prefix("./").unwrap_or(entry));
         ensure!(
             !entry.contains([':', '\\', '\0'])
@@ -247,12 +254,12 @@ impl Host {
                     relative.extension().and_then(|ext| ext.to_str()),
                     Some("js" | "cjs" | "mjs")
                 ),
-            "无效的 npm 启动入口"
+            tr("无效的 npm 启动入口")
         );
         let script = dir.join(relative).canonicalize()?;
         ensure!(
             script.is_file() && script.starts_with(&dir) && outside(&script, project),
-            "npm 启动入口须位于已安装的包内"
+            tr("npm 启动入口须位于已安装的包内")
         );
         Ok(Some(script))
     }
@@ -284,18 +291,21 @@ impl Host {
     pub(super) fn find(self, file: &str, go: &GoPaths, npm: bool) -> Result<PathBuf> {
         let path = Path::new(file);
         if path.is_absolute() {
-            return self
-                .candidate(path, npm)
-                .with_context(|| format!("程序不存在或不可执行 {file}"));
+            return self.candidate(path, npm).with_context(|| {
+                tf!(
+                    "程序不存在或不可执行 {file}",
+                    "Missing or non-executable program: {file}"
+                )
+            });
         }
         ensure!(
             path.file_name() == Some(path.as_os_str()),
-            "请填写可执行文件的绝对路径"
+            tr("请填写可执行文件的绝对路径")
         );
         self.server_dirs(go)
             .into_iter()
             .find_map(|dir| self.candidate(&dir.join(file), npm))
-            .with_context(|| format!("未找到可执行程序 {file}"))
+            .with_context(|| tf!("未找到可执行程序 {file}", "Executable not found: {file}"))
     }
 }
 

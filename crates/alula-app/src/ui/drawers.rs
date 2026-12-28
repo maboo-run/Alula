@@ -1,5 +1,7 @@
 //! Bottom sections share a gesture and animation, never their scroll positions.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod sticky;
 use std::{cell::Cell, rc::Rc};
 
@@ -468,7 +470,7 @@ impl Workspace {
         }
         self.drawers.cancel_outline_work();
         self.drawers.outline_updating = true;
-        self.drawers.outline_message = "正在解析文件…".into();
+        self.drawers.outline_message = tr("正在解析文件…").into();
         if self.tools.modified {
             // Keep the last good list. Neither the project index nor Go's
             // cross-file markers should ever see an unsaved editor snapshot.
@@ -554,7 +556,7 @@ impl Workspace {
                     if let Some(index) = jump {
                         self.activate_outline(index, w, cx);
                     } else {
-                        self.status = "大纲已更新，原符号无法唯一定位，请重新选择".into();
+                        self.status = tr("大纲已更新，原符号无法唯一定位，请重新选择").into();
                     }
                 }
                 None => {}
@@ -641,14 +643,14 @@ impl Workspace {
         let rendered = self.drawers.rendered.clone();
         let (title, open, height, count) = if outline {
             (
-                "文件大纲",
+                tr("文件大纲"),
                 self.settings.outline_open,
                 self.settings.outline_height,
                 self.drawers.outline.len(),
             )
         } else {
             (
-                "提交历史",
+                tr("提交历史"),
                 self.history_visible(),
                 self.settings.history_height.max(MIN_HISTORY),
                 self.history.len(),
@@ -659,7 +661,7 @@ impl Workspace {
             None => count.to_string(),
         };
         if self.drawers.outline_truncated {
-            outline_count.push_str("+ · 已达上限");
+            outline_count.push_str(tr("+ · 已达上限"));
         }
         let fraction = self.drawers.fractions[usize::from(outline)];
         let extra = if !outline && self.history_more {
@@ -698,9 +700,9 @@ impl Workspace {
                     .id("drawer-toggle")
                     .when(open && outline && self.drawers.outline_truncated, |d| {
                         d.tooltip(|w, cx| {
-                            gpui_component::tooltip::Tooltip::new(
+                            gpui_component::tooltip::Tooltip::new(tr(
                                 "语法分析已达上限，筛选仅覆盖已解析的符号",
-                            )
+                            ))
                             .build(w, cx)
                         })
                     })
@@ -740,7 +742,7 @@ impl Workspace {
                             div()
                                 .debug_selector(|| "outline-unsaved".into())
                                 .text_color(cx.theme().muted_foreground)
-                                .child("未保存"),
+                                .child(tr("未保存")),
                         )
                     })
                     .child(
@@ -757,16 +759,19 @@ impl Workspace {
                                 if open { outline_count } else { String::new() }
                             } else {
                                 let branch = if self.history_anchor.is_some() {
-                                    "行历史"
+                                    tr("行历史")
                                 } else {
                                     self.timeline
                                         .branch
                                         .as_deref()
                                         .map(branches::short)
-                                        .unwrap_or("全部分支")
+                                        .unwrap_or(tr("全部分支"))
                                 };
                                 if open {
-                                    format!("{count}{extra} 条 · {branch}")
+                                    tf!(
+                                        "{count}{extra} 条 · {branch}",
+                                        "Commits: {count}{extra} · {branch}"
+                                    )
                                 } else {
                                     branch.to_owned()
                                 }
@@ -778,7 +783,7 @@ impl Workspace {
                                 .ghost()
                                 .xsmall()
                                 .icon(refresh_icon())
-                                .tooltip("从最新提交重新加载")
+                                .tooltip(tr("从最新提交重新加载"))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     s.history_anchor = None;
@@ -923,11 +928,11 @@ impl Workspace {
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .child(if self.selected.is_none() {
-                    "未打开文件".to_owned()
+                    tr("未打开文件").to_owned()
                 } else if !self.drawers.outline.is_empty() {
-                    "没有匹配的符号".to_owned()
+                    tr("没有匹配的符号").to_owned()
                 } else if self.drawers.outline_message.is_empty() {
-                    "当前文件没有可显示的符号".to_owned()
+                    tr("当前文件没有可显示的符号").to_owned()
                 } else {
                     self.drawers.outline_message.clone()
                 })
@@ -1103,14 +1108,14 @@ impl Workspace {
     fn history_rows(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.history.is_empty() {
             let label = if self.history_loading {
-                "正在读取提交…"
+                tr("正在读取提交…")
             } else if self.drawers.history_error {
-                "无法读取历史，请刷新"
+                tr("无法读取历史，请刷新")
             } else {
                 if self.timeline.query.is_empty() {
-                    "尚无提交"
+                    tr("尚无提交")
                 } else {
-                    "没有匹配的提交"
+                    tr("没有匹配的提交")
                 }
             };
             return div().text_xs().p_3().child(label).into_any_element();
@@ -1143,7 +1148,7 @@ impl Workspace {
                 .flex_1(),
             )
             .when(self.history_loading, |d| {
-                d.child(div().text_xs().p_1().child("正在读取更早提交…"))
+                d.child(div().text_xs().p_1().child(tr("正在读取更早提交…")))
             })
             .into_any_element()
     }

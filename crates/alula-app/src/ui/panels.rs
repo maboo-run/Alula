@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::menu::ContextMenuExt;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -34,9 +36,9 @@ impl Workspace {
                     .tooltip(self.shortcut_runtime.hint(
                         "sidebar",
                         if self.sidebar_visible() {
-                            "收起侧栏"
+                            tr("收起侧栏")
                         } else {
-                            "展开侧栏"
+                            tr("展开侧栏")
                         },
                     ))
                     .on_click(cx.listener(|s, _, _, cx| {
@@ -49,11 +51,17 @@ impl Workspace {
                 d.child(
                     div().flex().flex_shrink_0().children(
                         [
-                            ("navigate-back", "back", "后退", IconName::ArrowLeft, true),
+                            (
+                                "navigate-back",
+                                "back",
+                                tr("后退"),
+                                IconName::ArrowLeft,
+                                true,
+                            ),
                             (
                                 "navigate-forward",
                                 "forward",
-                                "前进",
+                                tr("前进"),
                                 IconName::ArrowRight,
                                 false,
                             ),
@@ -87,16 +95,19 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(compare_icon())
-                            .when(!narrow, |b| b.label("分支对比"))
+                            .when(!narrow, |b| b.label(tr("分支对比")))
                             .disabled(self.editing_conflict)
                             .when(self.overlay == Overlay::None, |b| {
                                 b.tooltip(if self.editing_conflict {
-                                    "请先保存或退出合并编辑".to_owned()
+                                    tr("请先保存或退出合并编辑").to_owned()
                                 } else if self.comparison.base.is_empty() {
-                                    "选择基准分支，与当前分支对比".to_owned()
+                                    tr("选择基准分支，与当前分支对比").to_owned()
                                 } else {
-                                    let (left, right) = self.comparison.sides("当前分支");
-                                    format!("继续对比 {left} → {right}")
+                                    let (left, right) = self.comparison.sides(tr("当前分支"));
+                                    tf!(
+                                        "继续对比 {left} → {right}",
+                                        "Resume comparison {left} → {right}"
+                                    )
                                 })
                             })
                             .on_click(cx.listener(|s, _, w, cx| {
@@ -119,7 +130,7 @@ impl Workspace {
                         Button::new("cancel-task")
                             .debug_selector(|| "cancel-task".into())
                             .small()
-                            .label("取消任务")
+                            .label(tr("取消任务"))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.operation_cancel.cancel();
                                 s.file_cancel.cancel();
@@ -142,7 +153,7 @@ impl Workspace {
                 Button::new("search-project")
                     .debug_selector(|| "search-project".into())
                     .icon(IconName::Search)
-                    .tooltip(self.shortcut_runtime.hint("search", "全局搜索"))
+                    .tooltip(self.shortcut_runtime.hint("search", tr("全局搜索")))
                     .ghost()
                     .small()
                     .on_click(cx.listener(|s, _, w, cx| {
@@ -158,9 +169,9 @@ impl Workspace {
                     .tooltip(self.shortcut_runtime.hint(
                         "terminal",
                         if self.terminal.is_some() && self.terminal_visible {
-                            "收起终端，保持任务运行"
+                            tr("收起终端，保持任务运行")
                         } else {
-                            "在当前项目中打开终端"
+                            tr("在当前项目中打开终端")
                         },
                     ))
                     .disabled(self.root.is_none())
@@ -172,7 +183,7 @@ impl Workspace {
                     .icon(refresh_icon())
                     .ghost()
                     .small()
-                    .tooltip(self.shortcut_runtime.hint("refresh", "刷新"))
+                    .tooltip(self.shortcut_runtime.hint("refresh", tr("刷新")))
                     .disabled(self.busy)
                     .on_click(cx.listener(|s, _, _, cx| s.refresh(cx))),
             )
@@ -182,7 +193,7 @@ impl Workspace {
                     .icon(IconName::Settings)
                     .ghost()
                     .small()
-                    .tooltip(self.shortcut_runtime.hint("settings", "设置"))
+                    .tooltip(self.shortcut_runtime.hint("settings", tr("设置")))
                     .on_click(cx.listener(|s, _, _, cx| {
                         let page = if s.page == Page::Settings {
                             s.settings_return_page
@@ -225,7 +236,7 @@ impl Workspace {
             )
             .ghost()
             .small()
-            .tooltip("从最近打开中移除（保留项目和本地文件）")
+            .tooltip(tr("从最近打开中移除（保留项目和本地文件）"))
             .on_click(cx.listener(move |s, _, _, cx| {
                 cx.stop_propagation();
                 s.settings.recent_projects.retain(|p| p != &path);
@@ -360,9 +371,9 @@ impl Workspace {
                     .max_h(px(316.))
                     .overflow_y_scroll()
                     .child(if recent.is_empty() {
-                        heading("暂无最近项目").debug_selector(|| "empty-recents".into())
+                        heading(tr("暂无最近项目")).debug_selector(|| "empty-recents".into())
                     } else {
-                        heading("最近打开")
+                        heading(tr("最近打开"))
                     })
                     .children(
                         recent
@@ -370,7 +381,7 @@ impl Workspace {
                             .enumerate()
                             .map(|(i, path)| self.project_row(i, path, ProjectList::Recent, cx)),
                     )
-                    .when(favorites.peek().is_some(), |d| d.child(heading("收藏")))
+                    .when(favorites.peek().is_some(), |d| d.child(heading(tr("收藏"))))
                     .children(
                         favorites
                             .enumerate()
@@ -384,9 +395,13 @@ impl Workspace {
                     .w_full()
                     .text_color(cx.theme().primary)
                     .icon(IconName::Plus)
-                    .label("打开文件夹或文件…")
+                    .label(tr("打开文件夹或文件…"))
                     .when_some(self.shortcut_runtime.open_path_shortcut(), |b, key| {
-                        b.tooltip(format!("也可按 {} 输入路径", crate::shortcuts::label(key)))
+                        b.tooltip(tf!(
+                            "也可按 {} 输入路径",
+                            "Or press {} to enter a path",
+                            crate::shortcuts::label(key)
+                        ))
                     })
                     .small()
                     .ghost()
@@ -413,13 +428,13 @@ impl Workspace {
             .filter(|b| Some(&b.root) == self.root.as_ref())
             .count();
         let tabs = [
-            ("code", "文件".to_owned()),
+            ("code", tr("文件").to_owned()),
             (
                 "bookmarks",
                 if count == 0 {
-                    "书签".to_owned()
+                    tr("书签").to_owned()
                 } else {
-                    format!("书签  {count}")
+                    tf!("书签  {count}", "Bookmarks  {count}")
                 },
             ),
             (
@@ -523,9 +538,9 @@ impl Workspace {
 
     pub(super) fn file_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let title = if self.page == Page::Code {
-            "项目文件"
+            tr("项目文件")
         } else {
-            "变更文件"
+            tr("变更文件")
         };
         let entries: Vec<TreeEntry> = if self.page == Page::Changes {
             self.change_entries()
@@ -608,8 +623,9 @@ impl Workspace {
                     .gap_1()
                     .when(self.page != Page::Changes, |d| {
                         d.child(div().flex_1().truncate().child(if self.page == Page::Code {
-                            format!(
+                            tf!(
                                 "{title} · {} 个文件",
+                                "{title} · Files: {}",
                                 if filter.is_empty() {
                                     self.files.len()
                                 } else {
@@ -637,7 +653,7 @@ impl Workspace {
                                 .icon(IconName::Plus)
                                 .xsmall()
                                 .ghost()
-                                .tooltip("新建 Markdown · 按住 Shift 点击可指定文件名")
+                                .tooltip(tr("新建 Markdown · 按住 Shift 点击可指定文件名"))
                                 .disabled(self.root.is_none() || self.busy)
                                 .on_click(cx.listener(|s, e: &ClickEvent, w, cx| {
                                     if e.modifiers().shift {
@@ -673,7 +689,7 @@ impl Workspace {
                                 )
                                 .xsmall()
                                 .ghost()
-                                .tooltip("在项目根目录新建文件夹")
+                                .tooltip(tr("在项目根目录新建文件夹"))
                                 .disabled(self.root.is_none() || self.busy || self.editing_conflict)
                                 .on_click(cx.listener(|s, _, w, cx| {
                                     s.begin_create(Dialog::NewFolder, Path::new(""), w, cx)
@@ -687,7 +703,7 @@ impl Workspace {
                                 .child(crosshair(cx.theme().foreground))
                                 .xsmall()
                                 .ghost()
-                                .tooltip("定位当前文件")
+                                .tooltip(tr("定位当前文件"))
                                 .disabled(self.selected.as_ref().is_none_or(|p| p.is_absolute()))
                                 .on_click(cx.listener(|s, _, w, cx| {
                                     let field = s.active_path_filter();
@@ -713,11 +729,11 @@ impl Workspace {
                                 .xsmall()
                                 .ghost()
                                 .tooltip(if !filter.is_empty() {
-                                    "清空筛选后可展开或折叠目录"
+                                    tr("清空筛选后可展开或折叠目录")
                                 } else if expand {
-                                    "展开全部目录"
+                                    tr("展开全部目录")
                                 } else {
-                                    "折叠全部目录"
+                                    tr("折叠全部目录")
                                 })
                                 .disabled(!filter.is_empty())
                                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -772,9 +788,9 @@ impl Workspace {
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(if self.filtering_status() {
-                                "没有符合筛选条件的变更"
+                                tr("没有符合筛选条件的变更")
                             } else {
-                                "没有匹配的路径"
+                                tr("没有匹配的路径")
                             }),
                     )
                     .child(
@@ -782,7 +798,7 @@ impl Workspace {
                             .debug_selector(|| "clear-filter".into())
                             .small()
                             .ghost()
-                            .label("清空筛选")
+                            .label(tr("清空筛选"))
                             .on_click(cx.listener(|s, _, w, cx| {
                                 let field = s.active_path_filter();
                                 field.update(cx, |v, cx| v.set_value("", w, cx));
@@ -1061,15 +1077,17 @@ impl Workspace {
                                                         (view.clone(), dir.clone());
                                                     let rename = view.clone();
                                                     m.item(
-                                                        PopupMenuItem::new("新建 Markdown 文件")
-                                                            .on_click(move |_, w, cx| {
-                                                                let _ = view.update(cx, |s, cx| {
-                                                                    s.new_file(&dir, w, cx)
-                                                                });
-                                                            }),
+                                                        PopupMenuItem::new(tr(
+                                                            "新建 Markdown 文件",
+                                                        ))
+                                                        .on_click(move |_, w, cx| {
+                                                            let _ = view.update(cx, |s, cx| {
+                                                                s.new_file(&dir, w, cx)
+                                                            });
+                                                        }),
                                                     )
                                                     .item(
-                                                        PopupMenuItem::new("指定名称新建文件…")
+                                                        PopupMenuItem::new(tr("指定名称新建文件…"))
                                                             .on_click(move |_, w, cx| {
                                                                 let _ =
                                                                     other.update(cx, |s, cx| {
@@ -1086,8 +1104,8 @@ impl Workspace {
                                                         let file = path.clone();
                                                         let project = root.clone();
                                                         m.item(
-                                                            PopupMenuItem::new("重命名…").on_click(
-                                                                move |_, w, cx| {
+                                                            PopupMenuItem::new(tr("重命名…"))
+                                                                .on_click(move |_, w, cx| {
                                                                     let _ = rename.update(
                                                                         cx,
                                                                         |s, cx| {
@@ -1097,13 +1115,12 @@ impl Workspace {
                                                                             );
                                                                         },
                                                                     );
-                                                                },
-                                                            ),
+                                                                }),
                                                         )
                                                     })
                                                     .item(
-                                                        PopupMenuItem::new("新建文件夹…").on_click(
-                                                            move |_, w, cx| {
+                                                        PopupMenuItem::new(tr("新建文件夹…"))
+                                                            .on_click(move |_, w, cx| {
                                                                 let _ =
                                                                     folder.update(cx, |s, cx| {
                                                                         s.begin_create(
@@ -1113,8 +1130,7 @@ impl Workspace {
                                                                             cx,
                                                                         )
                                                                     });
-                                                            },
-                                                        ),
+                                                            }),
                                                     )
                                                     .separator()
                                                 } else {
@@ -1376,11 +1392,11 @@ impl Workspace {
         let (work, index) = self.change_counts();
         let other = if self.staged { work } else { index };
         let title = if work + index == 0 {
-            "工作树干净"
+            tr("工作树干净")
         } else if self.staged {
-            "暂存区为空"
+            tr("暂存区为空")
         } else {
-            "没有未暂存的改动"
+            tr("没有未暂存的改动")
         };
         div()
             .size_full()
@@ -1395,12 +1411,13 @@ impl Workspace {
                 d.child(
                     Button::new("other-changes")
                         .small()
-                        .label(format!(
+                        .label(tf!(
                             "查看{}的 {other} 个文件",
+                            "View {} ({other})",
                             if self.staged {
-                                "未暂存"
+                                tr("未暂存")
                             } else {
-                                "已暂存"
+                                tr("已暂存")
                             }
                         ))
                         .on_click(cx.listener(|s, _, w, cx| {

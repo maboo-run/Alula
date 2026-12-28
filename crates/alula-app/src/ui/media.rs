@@ -1,4 +1,5 @@
 use super::*;
+use alula_platform::i18n::tr;
 pub(super) use alula_platform::preview::{decode, supported};
 use anyhow::Result;
 use live_markdown::{embeds, typography};
@@ -77,7 +78,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::ChevronLeft)
-                            .tooltip("上一页")
+                            .tooltip(tr("上一页"))
                             .disabled(pic.loading || page == 1)
                             .on_click(cx.listener(move |s, _, _, cx| s.change_page(page - 1, cx))),
                     )
@@ -88,7 +89,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::ChevronRight)
-                            .tooltip("下一页")
+                            .tooltip(tr("下一页"))
                             .disabled(pic.loading || page == pic.pages)
                             .on_click(cx.listener(move |s, _, _, cx| s.change_page(page + 1, cx))),
                     );
@@ -105,9 +106,9 @@ impl Workspace {
                         .small()
                         .icon(IconName::PanelRight)
                         .tooltip(if self.tools.split.is_some() {
-                            "返回单栏"
+                            tr("返回单栏")
                         } else {
-                            "源码和预览同步分栏"
+                            tr("源码和预览同步分栏")
                         })
                         .on_click(cx.listener(|s, _, w, cx| s.toggle_markdown_split(w, cx))),
                 );
@@ -118,11 +119,11 @@ impl Workspace {
                     .small()
                     .ghost()
                     .label(if self.rendered.is_some() {
-                        "源码"
+                        tr("源码")
                     } else if self.tools.editing {
-                        "实时渲染"
+                        tr("实时渲染")
                     } else {
-                        "预览"
+                        tr("预览")
                     })
                     .on_click(cx.listener(|s, _, w, cx| {
                         s.tools.split = None;
@@ -328,7 +329,7 @@ impl Format {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let Ok(ast) = markdown::to_mdast(text, &live_markdown::options()) else {
             return Rendered {
-                text: "无法解析，请切换到源码".into(),
+                text: tr("无法解析，请切换到源码").into(),
                 ..Default::default()
             };
         };

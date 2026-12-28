@@ -1,6 +1,8 @@
 //! A file chosen explicitly by the user may be outside the project. Import
 //! those files beside the note so preview never needs absolute file access.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Context as _, Result, ensure};
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 
@@ -19,28 +21,28 @@ struct Attachment {
     imported: bool,
 }
 fn attach(root: &Path, doc: &Path, chosen: &Path) -> Result<Attachment> {
-    let file = chosen.canonicalize().context("无法读取所选图片")?;
-    ensure!(is_image(&file), "请选择支持的图片格式");
+    let file = chosen.canonicalize().context(tr("无法读取所选图片"))?;
+    ensure!(is_image(&file), tr("请选择支持的图片格式"));
     let name = file
         .file_name()
         .and_then(|s| s.to_str())
-        .context("图片文件名无效")?;
+        .context(tr("图片文件名无效"))?;
     ensure!(
         !name.contains([':', '\\', '\r', '\n']),
-        "请先修改图片文件名"
+        tr("请先修改图片文件名")
     );
     let local = file.strip_prefix(root).ok();
     let (base, path) = local.map_or(
-        (file.parent().context("图片路径无效")?, Path::new(name)),
+        (file.parent().context(tr("图片路径无效"))?, Path::new(name)),
         |p| (root, p),
     );
     ensure!(
         path.to_str().is_some() && navigation::SourceId::project(base, path).is_ok(),
-        "图片不在可预览目录"
+        tr("图片不在可预览目录")
     );
     let bytes = alula_code::read_file_bytes(base, path, 16 * 1024 * 1024)
-        .context("图片不可读或超过 16 MiB")?;
-    embeds::decode_file(path, &bytes).context("无法预览该图片")?;
+        .context(tr("图片不可读或超过 16 MiB"))?;
+    embeds::decode_file(path, &bytes).context(tr("无法预览该图片"))?;
     if let Some(relative) = local {
         return Ok(Attachment {
             path: relative.to_owned(),
@@ -64,16 +66,16 @@ fn attach_image(root: &Path, doc: &Path, input: ImageData) -> Result<Attachment>
                 Tiff => "image.tiff",
                 Svg => "image.svg",
             };
-            ensure!(image.bytes.len() <= 16 * 1024 * 1024, "图片超过 16 MiB");
-            embeds::decode_file(Path::new(name), &image.bytes).context("剪贴板图片无法读取")?;
+            ensure!(image.bytes.len() <= 16 * 1024 * 1024, tr("图片超过 16 MiB"));
+            embeds::decode_file(Path::new(name), &image.bytes).context(tr("剪贴板图片无法读取"))?;
             store(root, doc, name, &image.bytes)
         }
     }
 }
 
 fn store(root: &Path, doc: &Path, name: &str, bytes: &[u8]) -> Result<Attachment> {
-    let (stem, ext) = name.rsplit_once('.').context("图片扩展名无效")?;
-    let dir = doc.parent().context("文档目录无效")?;
+    let (stem, ext) = name.rsplit_once('.').context(tr("图片扩展名无效"))?;
+    let dir = doc.parent().context(tr("文档目录无效"))?;
     for i in 1..=999 {
         let path = if i == 1 {
             dir.join(name)
@@ -96,7 +98,7 @@ fn store(root: &Path, doc: &Path, name: &str, bytes: &[u8]) -> Result<Attachment
             Err(e) => return Err(e),
         }
     }
-    anyhow::bail!("目录内同名文件过多")
+    anyhow::bail!(tr("目录内同名文件过多"))
 }
 
 fn relative_url(doc: &Path, image: &Path) -> String {
@@ -310,7 +312,7 @@ impl Workspace {
             return;
         }
         if text[range.clone()].contains(['\n', '\r']) {
-            self.status = "请选择单行文字作为图片说明".into();
+            self.status = tr("请选择单行文字作为图片说明").into();
             cx.notify();
             return;
         }
@@ -323,7 +325,7 @@ impl Workspace {
                     files: true,
                     directories: false,
                     multiple,
-                    prompt: Some("插入图片".into()),
+                    prompt: Some(tr("插入图片").into()),
                 });
                 cx.spawn(async move |_, _| {
                     paths
@@ -374,7 +376,7 @@ impl Workspace {
                     Ok(Some(a)) => a,
                     Ok(None) => return,
                     Err(e) => {
-                        s.status = format!("插入图片失败 · {e}");
+                        s.status = tf!("插入图片失败 · {e}", "Failed to insert image · {e}");
                         cx.notify();
                         return;
                     }
@@ -393,7 +395,7 @@ impl Workspace {
                     s.read_snapshot(true, cx);
                 }
                 if s.reader.read(cx).value() != text || s.source_selection(w, cx) != selection {
-                    s.status = "插入位置已改变，请重新选择图片".into();
+                    s.status = tr("插入位置已改变，请重新选择图片").into();
                     cx.notify();
                     return;
                 }
@@ -422,12 +424,22 @@ impl Workspace {
                     s.replace_markdown_text(range, &insert, w, cx);
                 }
                 s.status = match error {
-                    Some(e) if attachments.is_empty() => format!("插入图片失败 · {e}"),
-                    Some(e) => format!("已插入 {} 张，部分图片无法插入 · {e}", attachments.len()),
-                    None if attachments.len() == 1 && attachments[0].imported => {
-                        format!("已复制图片到 {}", attachments[0].path.display())
+                    Some(e) if attachments.is_empty() => {
+                        tf!("插入图片失败 · {e}", "Failed to insert image · {e}")
                     }
-                    None => format!("已插入 {} 张图片", attachments.len()),
+                    Some(e) => tf!(
+                        "已插入 {} 张，部分图片无法插入 · {e}",
+                        "Images inserted: {}. Some failed · {e}",
+                        attachments.len()
+                    ),
+                    None if attachments.len() == 1 && attachments[0].imported => {
+                        tf!(
+                            "已复制图片到 {}",
+                            "Copied image to {}",
+                            attachments[0].path.display()
+                        )
+                    }
+                    None => tf!("已插入 {} 张图片", "Images inserted: {}", attachments.len()),
                 };
                 cx.notify();
             });

@@ -1,6 +1,7 @@
 //! Server-owned URIs are opaque protocol identifiers, never local paths.
 //! Limit both retained snapshots and fan-out from a single references query.
 use super::*;
+use alula_platform::i18n::tr;
 use std::collections::VecDeque;
 
 const CACHE_BYTES: usize = 16 * 1024 * 1024;
@@ -111,9 +112,9 @@ impl Session {
             .starts_with("// Source code is decompiled")
             || text.lines().take(3).any(|l| l.contains("Decompiled by"))
         {
-            "反编译 · 只读"
+            tr("反编译 · 只读")
         } else {
-            "依赖 · 只读"
+            tr("依赖 · 只读")
         };
         let directory = tempfile::Builder::new().prefix("alula-source-").tempdir()?;
         std::fs::write(directory.path().join(&path), text)?;

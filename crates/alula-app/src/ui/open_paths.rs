@@ -2,6 +2,8 @@
 //! Markdown image insertion handles editor drops before this open-file fallback. Resolve file identities relative to
 //! the actual worktree root before creating tabs.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 fn project_for(dir: &Path, active: Option<&Path>) -> PathBuf {
     dir.ancestors()
@@ -15,23 +17,27 @@ fn resolve(paths: &[PathBuf], active: Option<&Path>) -> anyhow::Result<(PathBuf,
     let mut files = Vec::new();
     let mut folder = None;
     for path in paths {
-        let path = path
-            .canonicalize()
-            .map_err(|e| anyhow::anyhow!("无法打开 {} · {e}", path.display()))?;
+        let path = path.canonicalize().map_err(|e| {
+            anyhow::anyhow!(tf!(
+                "无法打开 {} · {e}",
+                "Can’t open {} · {e}",
+                path.display()
+            ))
+        })?;
         anyhow::ensure!(
             !path
                 .components()
                 .any(|c| c.as_os_str().eq_ignore_ascii_case(".git")),
-            "不能打开 Git 内部目录"
+            tr("不能打开 Git 内部目录")
         );
         if path.is_dir() {
             anyhow::ensure!(
                 folder.is_none(),
-                "一次请选择一个项目，可同时选择项目内的多个文件"
+                tr("一次请选择一个项目，可同时选择项目内的多个文件")
             );
             folder = Some(path);
         } else {
-            anyhow::ensure!(path.is_file(), "请选择文件或文件夹");
+            anyhow::ensure!(path.is_file(), tr("请选择文件或文件夹"));
             if !files.contains(&path) {
                 files.push(path);
             }
@@ -43,14 +49,14 @@ fn resolve(paths: &[PathBuf], active: Option<&Path>) -> anyhow::Result<(PathBuf,
         let dir = files
             .first()
             .and_then(|p| p.parent())
-            .ok_or_else(|| anyhow::anyhow!("请输入项目或文件路径"))?;
+            .ok_or_else(|| anyhow::anyhow!(tr("请输入项目或文件路径")))?;
         project_for(dir, active)
     };
     anyhow::ensure!(
         files
             .iter()
             .all(|p| p.starts_with(&root) && project_for(p.parent().unwrap(), Some(&root)) == root),
-        "请一次打开同一项目内的文件"
+        tr("请一次打开同一项目内的文件")
     );
     Ok((root, files))
 }
@@ -90,7 +96,7 @@ impl Workspace {
             return;
         }
         if self.tools.saving || self.editing_conflict {
-            self.warn_switch("切换文件", cx);
+            self.warn_switch(tr("切换文件"), cx);
             return;
         }
         if editor
@@ -127,7 +133,7 @@ impl Workspace {
     ) {
         if !files.is_empty() && self.root.as_ref() == Some(&root) && self.project_ready() {
             if self.busy || self.tools.saving || self.editing_conflict {
-                self.warn_switch("切换文件", cx);
+                self.warn_switch(tr("切换文件"), cx);
                 return;
             }
             self.close_overlay(w, cx);
@@ -156,7 +162,7 @@ impl Workspace {
             .map(Path::to_owned)
             .collect();
         if paths.len() != files.len() {
-            self.status = "文件不在当前项目内".into();
+            self.status = tr("文件不在当前项目内").into();
             return;
         }
         let Some((last, others)) = paths.split_last() else {
@@ -185,7 +191,7 @@ impl Workspace {
 fn local_url(url: &str) -> anyhow::Result<PathBuf> {
     reqwest::Url::parse(url)?
         .to_file_path()
-        .map_err(|_| anyhow::anyhow!("仅支持本地文件和文件夹"))
+        .map_err(|_| anyhow::anyhow!(tr("仅支持本地文件和文件夹")))
 }
 
 fn explicit_path(text: &str) -> anyhow::Result<PathBuf> {
@@ -194,14 +200,14 @@ fn explicit_path(text: &str) -> anyhow::Result<PathBuf> {
         local_url(text)?
     } else if let Ok(tail) = Path::new(text).strip_prefix("~") {
         std::env::home_dir()
-            .ok_or_else(|| anyhow::anyhow!("无法定位主目录"))?
+            .ok_or_else(|| anyhow::anyhow!(tr("无法定位主目录")))?
             .join(tail)
     } else {
         PathBuf::from(text)
     };
     anyhow::ensure!(
         path.is_absolute() && path.exists(),
-        "请输入存在的绝对路径或以 ~/ 开头的路径"
+        tr("请输入存在的绝对路径或以 ~/ 开头的路径")
     );
     Ok(path)
 }
@@ -285,9 +291,9 @@ impl Workspace {
     pub(super) fn submit_path(&mut self, text: &str, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             self.tools.creation_error = Some(if self.tools.saving {
-                "文件正在保存，请稍后再打开".into()
+                tr("文件正在保存，请稍后再打开").into()
             } else {
-                "当前操作尚未完成，请稍后再打开".into()
+                tr("当前操作尚未完成，请稍后再打开").into()
             });
             cx.notify();
             return;

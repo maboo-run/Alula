@@ -1,6 +1,8 @@
 //! Resolve only the receiver being navigated. Keep names in the scope of the
 //! file that declared them, including the results of imported factory calls.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use types::{Receiver, Shape};
 
 const MAX_STEPS: usize = 32;
@@ -350,7 +352,7 @@ impl Packages {
                     receiver = receiver
                         .element
                         .as_deref()
-                        .context("集合元素类型未知")?
+                        .context(tr("集合元素类型未知"))?
                         .clone();
                     continue;
                 }
@@ -365,10 +367,19 @@ impl Packages {
                                 .get(&key)
                                 .map(|field| (id.clone(), field.shape.clone()))
                         });
-                    let (owner, ty) = matches
-                        .next()
-                        .with_context(|| format!("无法确定字段 {name} 的类型"))?;
-                    ensure!(matches.next().is_none(), "字段 {name} 有多个声明");
+                    let (owner, ty) = matches.next().with_context(|| {
+                        tf!(
+                            "无法确定字段 {name} 的类型",
+                            "Can’t determine type of field {name}"
+                        )
+                    })?;
+                    ensure!(
+                        matches.next().is_none(),
+                        tf!(
+                            "字段 {name} 有多个声明",
+                            "Multiple declarations of field {name}"
+                        )
+                    );
                     let params = self
                         .declarations(&receiver.pkg)
                         .find(|(_, _, d)| d.name == receiver.name && d.receiver.is_empty())
@@ -386,7 +397,13 @@ impl Packages {
                                 .map(|ty| (id.clone(), ty.clone(), d.parameters.clone()))
                         });
                     let result = matches.next();
-                    ensure!(matches.next().is_none(), "函数 {name} 有多个声明");
+                    ensure!(
+                        matches.next().is_none(),
+                        tf!(
+                            "函数 {name} 有多个声明",
+                            "Multiple declarations of function {name}"
+                        )
+                    );
                     drop(matches);
                     if let Some(result) = result {
                         result
@@ -401,14 +418,18 @@ impl Packages {
                                 ))
                             })
                             .with_context(|| {
-                                format!("无法推断 {name} 的第 {} 个返回值", index + 1)
+                                tf!(
+                                    "无法推断 {name} 的第 {} 个返回值",
+                                    "Can’t infer return value #{} of {name}",
+                                    index + 1
+                                )
                             })?
                     }
                 }
             };
             receiver = self.instantiate(search, &owner, &shape, &params, &receiver)?;
         }
-        ensure!(receiver.element.is_none(), "请先定位集合中的元素");
+        ensure!(receiver.element.is_none(), tr("请先定位集合中的元素"));
         Ok((receiver.pkg, receiver.name))
     }
 }

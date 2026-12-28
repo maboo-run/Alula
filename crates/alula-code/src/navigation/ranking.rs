@@ -1,4 +1,5 @@
 use super::{Evidence, Intent, LanguageId, SourceId, Target};
+use alula_platform::i18n::tr;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,12 +15,12 @@ pub enum Role {
 impl Role {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Interface => "接口",
-            Self::Implementation => "实现",
-            Self::Test => "测试",
+            Self::Interface => tr("接口"),
+            Self::Implementation => tr("实现"),
+            Self::Test => tr("测试"),
             Self::Mock => "Mock",
-            Self::Definition => "定义",
-            Self::Usage => "用法",
+            Self::Definition => tr("定义"),
+            Self::Usage => tr("用法"),
         }
     }
     pub fn for_path(path: &Path) -> Option<Self> {

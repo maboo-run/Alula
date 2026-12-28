@@ -2,6 +2,12 @@
 
 [返回首页](../README.md) · [语言与工具链](language-config.md) · [Markdown 主题](markdown-style.md)
 
+## 界面语言 / Interface language
+
+在 **设置 → 通用 → 界面语言** 选择「跟随系统」「简体中文」或「English」。默认在启动时读取系统语言，中文环境使用简体中文，其他环境使用 English。手动选择立即生效并保存，已有提示可能保留原语言。切换不影响代码语言和 LSP 配置。
+
+Choose **Settings → General → Interface language** to follow the system or select Simplified Chinese or English. Your choice is saved automatically.
+
 ## 阅读与导航
 
 Rust 桌面版已接入本地多项目、弹窗搜索与独立预览、书签、代码大纲、分支与操作下拉、Git 审阅、按块暂存、整文件三栏合并和终端。阅读页用 [alula-view](../crates/alula-view/src/lib.rs) 生成和定位右侧缩略图，正文和输入由 GPUI Component 承载。

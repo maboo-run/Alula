@@ -2,6 +2,7 @@ use super::{
     Commit, Comparison, DiffTarget, Repository,
     history::{LOG_FORMAT, parse_log},
 };
+use alula_platform::i18n::tr;
 use anyhow::{Context, Result, ensure};
 use std::path::PathBuf;
 
@@ -125,10 +126,10 @@ impl Repository {
             .filter_map(|line| line.split_once('\t'))
             .find(|(_, name)| *name == upstream.destination)
             .map(|(id, _)| id)
-            .context("远端没有返回当前上游分支，请检查分支和访问权限")?;
+            .context(tr("远端没有返回当前上游分支，请检查分支和访问权限"))?;
         ensure!(
             matches!(tip.len(), 40 | 64) && tip.bytes().all(|b| b.is_ascii_hexdigit()),
-            "远端返回的提交 ID 无效"
+            tr("远端返回的提交 ID 无效")
         );
         if before.as_deref() == Some(tip) {
             return Ok(false);
@@ -161,7 +162,7 @@ impl Repository {
     fn branch_review(&self, direction: Direction) -> Result<BranchReview> {
         let upstream = self
             .current_upstream()?
-            .context("请先检出本地分支并设置远端跟踪分支")?;
+            .context(tr("请先检出本地分支并设置远端跟踪分支"))?;
         let remote = upstream.remote.as_str();
         let endpoint = match direction {
             Direction::Push => self.git(&["remote", "get-url", "--push", "--all", "--", remote])?,
@@ -171,11 +172,11 @@ impl Repository {
             endpoint
                 .strip_suffix(b"\n")
                 .is_some_and(|url| !url.is_empty() && !url.contains(&b'\n')),
-            "请为此远端配置唯一地址"
+            tr("请为此远端配置唯一地址")
         );
         let comparison = self
             .compare(&upstream.tracking, &upstream.branch)
-            .context("无法读取远端跟踪分支，请先 Fetch")?;
+            .context(tr("无法读取远端跟踪分支，请先 Fetch"))?;
         let mut plan = BranchReview {
             direction,
             local_changes: 0,
@@ -238,9 +239,12 @@ impl Repository {
             let current = self.review_pull()?;
             ensure!(
                 current == *expected,
-                "本地状态或上游已变化，请刷新后重新审阅"
+                tr("本地状态或上游已变化，请刷新后重新审阅")
             );
-            ensure!(current.can_apply(), "无法快进，请先处理分叉或重叠的文件");
+            ensure!(
+                current.can_apply(),
+                tr("无法快进，请先处理分叉或重叠的文件")
+            );
             // Only the inspected object can be integrated. A second git pull
             // would fetch again and could silently accept a different tip.
             self.git(&[
@@ -258,11 +262,11 @@ impl Repository {
             let current = self.review_push()?;
             ensure!(
                 current == *expected,
-                "分支、提交或推送目标已变化，请重新审阅"
+                tr("分支、提交或推送目标已变化，请重新审阅")
             );
             ensure!(
                 current.comparison.ahead > 0 && current.comparison.behind == 0,
-                "没有可直接推送的提交，请检查上游状态"
+                tr("没有可直接推送的提交，请检查上游状态")
             );
             self.push_plan(&current)
         })

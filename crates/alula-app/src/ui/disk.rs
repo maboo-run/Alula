@@ -1,6 +1,7 @@
 //! Watch only the active editor. An alert pins the exact bytes offered for
 //! comparison. A later write must still pass the normal checked save.
 use super::*;
+use alula_platform::i18n::tr;
 use std::time::SystemTime;
 
 type Stamp = (SystemTime, u64);
@@ -158,10 +159,10 @@ impl Workspace {
                     .flex_grow()
                     .child(match notice {
                         Ok(_) if self.settings.auto_save_seconds > 0 => {
-                            "磁盘文件已更改，已暂停自动保存"
+                            tr("磁盘文件已更改，已暂停自动保存")
                         }
-                        Ok(_) => "磁盘文件已更改",
-                        Err(_) => "无法读取磁盘版本，已保留编辑内容",
+                        Ok(_) => tr("磁盘文件已更改"),
+                        Err(_) => tr("无法读取磁盘版本，已保留编辑内容"),
                     }),
             );
         if let Err(reason) = notice {
@@ -171,7 +172,7 @@ impl Workspace {
                         Button::new("disk-retry")
                             .debug_selector(|| "disk-retry".into())
                             .small()
-                            .label("重新检查")
+                            .label(tr("重新检查"))
                             .tooltip(reason.clone())
                             .disabled(disabled)
                             .on_click(cx.listener(|s, _, _, cx| {
@@ -189,7 +190,7 @@ impl Workspace {
                     Button::new("disk-compare")
                         .debug_selector(|| "disk-compare".into())
                         .small()
-                        .label("对比差异")
+                        .label(tr("对比差异"))
                         .disabled(disabled)
                         .on_click(cx.listener(|s, _, w, cx| s.review_disk(w, cx))),
                 )
@@ -197,7 +198,7 @@ impl Workspace {
                     Button::new("disk-reload")
                         .debug_selector(|| "disk-reload".into())
                         .small()
-                        .label("重新加载")
+                        .label(tr("重新加载"))
                         .disabled(disabled)
                         .on_click(cx.listener(|s, _, w, cx| s.confirm_disk(false, w, cx))),
                 )
@@ -208,7 +209,7 @@ impl Workspace {
                             .small()
                             .danger()
                             .outline()
-                            .label("覆盖保存")
+                            .label(tr("覆盖保存"))
                             .disabled(disabled)
                             .on_click(cx.listener(|s, _, w, cx| s.confirm_disk(true, w, cx))),
                     )
@@ -232,15 +233,15 @@ impl Workspace {
         let draft = self.reader.read(cx).value();
         let (title, detail, action) = if overwrite {
             (
-                "覆盖磁盘版本？",
-                "将用当前编辑内容替换磁盘上的文件。",
-                "覆盖保存",
+                tr("覆盖磁盘版本？"),
+                tr("将用当前编辑内容替换磁盘上的文件。"),
+                tr("覆盖保存"),
             )
         } else {
             (
-                "重新加载磁盘版本？",
-                "将放弃当前编辑内容并清空此文件的撤销记录。",
-                "重新加载",
+                tr("重新加载磁盘版本？"),
+                tr("将放弃当前编辑内容并清空此文件的撤销记录。"),
+                tr("重新加载"),
             )
         };
         let answer = prompt::ask(
@@ -248,7 +249,7 @@ impl Workspace {
             PromptLevel::Critical,
             title,
             Some(&format!("{}\n{detail}", path.display())),
-            &["取消", action],
+            &[tr("取消"), action],
             cx,
         );
         self.tools.save_prompt = true;
@@ -288,7 +289,7 @@ impl Workspace {
                         s.reload_disk(&disk, w, cx);
                     } else {
                         s.show_disk_notice(current, cx);
-                        s.status = "磁盘版本再次变化，请重新确认".into();
+                        s.status = tr("磁盘版本再次变化，请重新确认").into();
                     }
                 } else if s.tools.modified {
                     s.save_over_disk(&disk, cx);

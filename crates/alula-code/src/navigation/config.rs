@@ -1,5 +1,7 @@
 //! Explicit user preferences only. Never discover commands in a workspace.
 use super::{Origin, SourceId, source, toolchain::HOST};
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -72,7 +74,7 @@ fn identifier(s: &str) -> bool {
 
 impl LanguageConfig {
     pub fn create_example(path: &Path) -> Result<()> {
-        fs::create_dir_all(path.parent().context("设置目录不可用")?)?;
+        fs::create_dir_all(path.parent().context(tr("设置目录不可用"))?)?;
         fs::File::create_new(path)?.write_all(EXAMPLE.as_bytes())?;
         Ok(())
     }
@@ -80,14 +82,17 @@ impl LanguageConfig {
     pub fn load(path: &Path) -> Result<Self> {
         match fs::symlink_metadata(path) {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            meta => ensure!(meta?.is_file(), "语言配置须为普通文件，不能使用符号链接"),
+            meta => ensure!(
+                meta?.is_file(),
+                tr("语言配置须为普通文件，不能使用符号链接")
+            ),
         }
         const MAX: u64 = 256 * 1024;
         let mut text = String::new();
         fs::File::open(path)?
             .take(MAX + 1)
             .read_to_string(&mut text)?;
-        ensure!(text.len() as u64 <= MAX, "语言配置超过 256 KiB");
+        ensure!(text.len() as u64 <= MAX, tr("语言配置超过 256 KiB"));
         Self::parse(&text)
     }
 
@@ -105,14 +110,23 @@ impl LanguageConfig {
             let id = &entry.id;
             ensure!(
                 identifier(id) && ids.insert(id.to_ascii_lowercase()),
-                "语言 id 无效或重复：{id}"
+                tf!(
+                    "语言 id 无效或重复：{id}",
+                    "Invalid or duplicate language ID: {id}"
+                )
             );
-            ensure!(!entry.extensions.is_empty(), "{id} 缺少文件扩展名");
+            ensure!(
+                !entry.extensions.is_empty(),
+                tf!("{id} 缺少文件扩展名", "Missing file extension for {id}")
+            );
             for ext in &mut entry.extensions {
                 *ext = ext.strip_prefix('.').unwrap_or(ext).to_ascii_lowercase();
                 ensure!(
                     identifier(ext) && extensions.insert(ext.clone()),
-                    "{id} 扩展名无效或重复：{ext}"
+                    tf!(
+                        "{id} 扩展名无效或重复：{ext}",
+                        "Invalid or duplicate extension for {id}: {ext}"
+                    )
                 );
             }
             let file = Path::new(&entry.command);
@@ -121,14 +135,20 @@ impl LanguageConfig {
                     && (file.is_absolute()
                         || (file.file_name() == Some(file.as_os_str())
                             && !entry.command.contains(char::is_whitespace))),
-                "{id} 的 command 请填写程序名或绝对路径，参数放在 args 中"
+                tf!(
+                    "{id} 的 command 请填写程序名或绝对路径，参数放在 args 中",
+                    "Use a program name or absolute path for {id} command. Put arguments in args"
+                )
             );
             ensure!(
                 entry
                     .args
                     .iter()
                     .all(|a| !a.contains('\0') && (entry.sdk.is_some() || !a.contains("${sdk}"))),
-                "{id} 的参数无效或引用了未配置的 SDK"
+                tf!(
+                    "{id} 的参数无效或引用了未配置的 SDK",
+                    "Invalid arguments or unconfigured SDK for {id}"
+                )
             );
             if let Some(v) = &entry.virtual_documents {
                 ensure!(
@@ -141,20 +161,31 @@ impl LanguageConfig {
                             "file" | "http" | "https" | "data" | "ftp" | "ws" | "wss"
                         )
                         && v.method.split('/').all(identifier),
-                    "{id} 虚拟文档需要独立的 URI scheme 和读取方法"
+                    tf!(
+                        "{id} 虚拟文档需要独立的 URI scheme 和读取方法",
+                        "Virtual documents for {id} require a dedicated URI scheme and read method"
+                    )
                 );
             }
             if let Some(sdk) = &mut entry.sdk {
                 if let Ok(sub) = sdk.root.strip_prefix("~") {
-                    sdk.root = std::env::home_dir().context("未找到用户目录")?.join(sub);
+                    sdk.root = std::env::home_dir()
+                        .context(tr("未找到用户目录"))?
+                        .join(sub);
                 }
                 ensure!(
                     sdk.root.is_absolute() && sdk.root.parent().is_some(),
-                    "{id} 的 SDK 需指定绝对目录"
+                    tf!(
+                        "{id} 的 SDK 需指定绝对目录",
+                        "SDK for {id} requires an absolute directory"
+                    )
                 );
                 ensure!(
                     sdk.sources.iter().all(|p| source::safe(p)),
-                    "{id} 的 sources 需为 SDK 内的相对目录"
+                    tf!(
+                        "{id} 的 sources 需为 SDK 内的相对目录",
+                        "Sources for {id} must be relative directories within the SDK"
+                    )
                 );
                 if let Some(var) = &sdk.env {
                     ensure!(
@@ -163,7 +194,10 @@ impl LanguageConfig {
                                 .bytes()
                                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
                             && var != "PATH",
-                        "{id} 的 SDK 环境变量名无效"
+                        tf!(
+                            "{id} 的 SDK 环境变量名无效",
+                            "Invalid SDK environment variable for {id}"
+                        )
                     );
                 }
             }
@@ -211,21 +245,21 @@ impl Language {
 
     pub(super) fn prepare(&self, project: &Path) -> Result<(Command, Option<PathBuf>)> {
         let bin = HOST.find(&self.command, &Default::default(), false)?;
-        let directory = bin.parent().context("无效的程序路径")?.canonicalize()?;
+        let directory = bin.parent().context(tr("无效的程序路径"))?.canonicalize()?;
         ensure!(
             !bin.starts_with(project)
                 && !directory.starts_with(project)
                 && !bin.canonicalize()?.starts_with(project),
-            "不自动执行项目目录内的程序"
+            tr("不自动执行项目目录内的程序")
         );
         let mut cmd = Command::new(&bin);
         // Even relative arguments of an interpreter must not resolve in a checkout.
         cmd.current_dir(directory);
         if let Some(sdk) = &self.sdk {
-            let root = sdk.root.canonicalize().context("找不到指定的 SDK")?;
+            let root = sdk.root.canonicalize().context(tr("找不到指定的 SDK"))?;
             ensure!(
                 root.is_dir() && root.parent().is_some() && !root.starts_with(project),
-                "SDK 目录无效或位于项目目录内"
+                tr("SDK 目录无效或位于项目目录内")
             );
             cmd.env(sdk.env.as_deref().unwrap_or("ALULA_SDK_ROOT"), &root);
             cmd.args(

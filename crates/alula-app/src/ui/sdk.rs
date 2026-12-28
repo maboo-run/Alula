@@ -1,5 +1,7 @@
 //! Settings and discovery only inspect local installations.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod installations;
 mod panels;
 mod servers;
@@ -58,13 +60,13 @@ impl ServerField {
 
 fn picker_label(i: usize) -> &'static str {
     if (GO.len()..OTHER).contains(&i) {
-        "选择可执行文件"
+        tr("选择可执行文件")
     } else if (1..GO.len()).contains(&i) {
-        "选择目录"
+        tr("选择目录")
     } else if i >= OTHER && KINDS[i - OTHER] == Kind::Python {
-        "选择目录或解释器"
+        tr("选择目录或解释器")
     } else {
-        "选择目录或程序"
+        tr("选择目录或程序")
     }
 }
 
@@ -104,7 +106,10 @@ impl Extensions {
             }
             Err(e) => {
                 self.config = LanguageConfig::default();
-                self.error = Some(format!("自定义语言已停用 · {e}"));
+                self.error = Some(tf!(
+                    "自定义语言已停用 · {e}",
+                    "Custom languages disabled · {e}"
+                ));
             }
         }
     }
@@ -133,7 +138,7 @@ impl Tools {
     ) -> Self {
         let fields = overrides(p)
             .into_iter()
-            .map(|path| (PATH_HINT, path.map(|p| p.display().to_string())))
+            .map(|path| (tr(PATH_HINT), path.map(|p| p.display().to_string())))
             .chain(
                 lsp::SERVERS
                     .iter()
@@ -141,7 +146,7 @@ impl Tools {
             )
             .chain(KINDS.map(|k| {
                 (
-                    PATH_HINT,
+                    tr(PATH_HINT),
                     p.sdk_roots.get(k.key()).map(|p| p.display().to_string()),
                 )
             }));
@@ -192,6 +197,25 @@ impl Tools {
     }
 }
 impl Workspace {
+    pub(super) fn refresh_tool_placeholders(&self, w: &mut Window, cx: &mut Context<Self>) {
+        for index in (0..GO.len()).chain(OTHER..self.go.inputs.len()) {
+            let hint = self
+                .go
+                .installations
+                .get(&index)
+                .map(|location| location.path.display().to_string())
+                .unwrap_or_else(|| {
+                    if self.go.detected.is_some() {
+                        tr("未找到")
+                    } else {
+                        tr(PATH_HINT)
+                    }
+                    .to_owned()
+                });
+            self.go.inputs[index].update(cx, |i, cx| i.set_placeholder(hint, w, cx));
+        }
+    }
+
     pub(super) fn go_overrides(&self) -> [Option<PathBuf>; 3] {
         overrides(&self.settings)
     }
@@ -313,7 +337,7 @@ impl Workspace {
                         let path = installations
                             .get(&i)
                             .map(|location| location.path.display().to_string())
-                            .unwrap_or_else(|| "未找到".to_owned());
+                            .unwrap_or_else(|| tr("未找到").to_owned());
                         s.go.inputs[i].update(cx, |input, cx| input.set_placeholder(path, w, cx));
                     }
                     s.go.detected = Some(paths);
@@ -332,7 +356,7 @@ impl Workspace {
             } else {
                 let dir = if let Ok(sub) = Path::new(value).strip_prefix("~") {
                     std::env::home_dir()
-                        .ok_or_else(|| anyhow::anyhow!("未找到用户目录"))?
+                        .ok_or_else(|| anyhow::anyhow!(tr("未找到用户目录")))?
                         .join(sub)
                 } else {
                     PathBuf::from(value)
@@ -342,11 +366,14 @@ impl Workspace {
                 } else if i == 0 {
                     navigation::sdk::go_root(&dir)?
                 } else {
-                    anyhow::ensure!(dir.is_absolute() && dir.is_dir(), "请选择存在的绝对目录");
+                    anyhow::ensure!(
+                        dir.is_absolute() && dir.is_dir(),
+                        tr("请选择存在的绝对目录")
+                    );
                     if i == 1 {
                         anyhow::ensure!(
                             dir.join("src").is_dir() || dir.join("pkg/mod").is_dir(),
-                            "工作区中未找到 src 或 pkg/mod"
+                            tr("工作区中未找到 src 或 pkg/mod")
                         );
                     }
                     dir.canonicalize()?
@@ -456,11 +483,14 @@ impl Workspace {
                         } else if let Some(value) = path.to_str() {
                             return s.apply_tool_value(i, value, w, cx);
                         } else {
-                            s.go.error = Some((i, "请选择 UTF-8 路径".into()));
+                            s.go.error = Some((i, tr("请选择 UTF-8 路径").into()));
                         }
                     }
                     Ok(None) => return,
-                    Err(e) => s.go.error = Some((i, format!("选择路径失败 · {e}"))),
+                    Err(e) => {
+                        s.go.error =
+                            Some((i, tf!("选择路径失败 · {e}", "Couldn’t select path · {e}")))
+                    }
                 }
                 cx.notify();
             });
@@ -472,13 +502,13 @@ impl Workspace {
         let Some(path) = ext.path.clone() else {
             return div()
                 .text_sm()
-                .child("设置目录不可用，无法配置自定义语言")
+                .child(tr("设置目录不可用，无法配置自定义语言"))
                 .into_any_element();
         };
         let action = if ext.exists {
             Button::new("reveal-language-config")
                 .debug_selector(|| "reveal-language-config".into())
-                .label("定位配置文件")
+                .label(tr("定位配置文件"))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if let Err(e) = alula_platform::reveal_in_file_manager(&path) {
                         s.go.extensions.error = Some(e.to_string());
@@ -488,12 +518,13 @@ impl Workspace {
         } else {
             Button::new("create-language-config")
                 .debug_selector(|| "create-language-config".into())
-                .label("创建示例")
+                .label(tr("创建示例"))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     let result = LanguageConfig::create_example(&path);
                     s.go.extensions.reload();
                     if let Err(e) = result {
-                        s.go.extensions.error = Some(format!("创建失败 · {e}"));
+                        s.go.extensions.error =
+                            Some(tf!("创建失败 · {e}", "Creation failed · {e}"));
                     }
                     s.reset_server();
                     cx.notify();
@@ -502,7 +533,7 @@ impl Workspace {
         let reload = Button::new("reload-language-config")
             .debug_selector(|| "reload-language-config".into())
             .small()
-            .label("重新加载")
+            .label(tr("重新加载"))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.go.extensions.reload();
                 s.reset_server();
@@ -545,7 +576,7 @@ impl Workspace {
         Button::new("recheck-tools")
             .debug_selector(|| "recheck-tools".into())
             .small()
-            .label("重新检测")
+            .label(tr("重新检测"))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.detect_tools(cx);
                 cx.notify()
@@ -579,7 +610,7 @@ impl Workspace {
                 Button::new(("apply-tool", i))
                     .debug_selector(|| format!("sdk-apply-{i}"))
                     .small()
-                    .label("应用")
+                    .label(tr("应用"))
                     .on_click(cx.listener(move |s, _, w, cx| s.apply_tool(i, w, cx))),
             )
             .child(
@@ -587,7 +618,7 @@ impl Workspace {
                     .debug_selector(|| format!("sdk-reset-{i}"))
                     .small()
                     .ghost()
-                    .label("恢复自动")
+                    .label(tr("恢复自动"))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.go.inputs[i].update(cx, |r, cx| r.set_value("", w, cx));
                         s.apply_tool(i, w, cx)

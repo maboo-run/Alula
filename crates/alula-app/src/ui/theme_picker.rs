@@ -1,5 +1,6 @@
 //! Common keyboard, scrolling, focus and deletion behavior for named themes.
 use super::*;
+use alula_platform::{i18n::tr, tf};
 
 const THEME_ROW: f32 = 30.;
 const VISIBLE_THEMES: usize = 8;
@@ -99,6 +100,7 @@ impl Workspace {
         } = picker.choices(&self.settings);
         let rows = names.into_iter().enumerate().map(|(i, name)| {
             let imported = i >= presets;
+            let label = if imported { name } else { tr(name) };
             let selected = i == current;
             let row = div()
                 .id(("theme-entry", i))
@@ -143,9 +145,9 @@ impl Workspace {
                                         .child(Icon::new(IconName::Check).small())
                                 }),
                         )
-                        .child(div().min_w_0().truncate().child(name.to_owned()))
+                        .child(div().min_w_0().truncate().child(label.to_owned()))
                         .tooltip({
-                            let title = name.to_owned();
+                            let title = label.to_owned();
                             move |w, cx| {
                                 gpui_component::tooltip::Tooltip::new(title.clone()).build(w, cx)
                             }
@@ -161,7 +163,7 @@ impl Workspace {
                         .small()
                         .ghost()
                         .icon(Icon::default().path("icons/alula-edit.svg"))
-                        .tooltip(format!("重命名「{name}」"))
+                        .tooltip(tf!("重命名「{label}」", "Rename “{label}”"))
                         .on_click(cx.listener(move |s, _, w, cx| {
                             if let Picker::Colors(scope) = picker {
                                 s.set_theme_picker(picker, false, w, cx);
@@ -178,7 +180,7 @@ impl Workspace {
                         .small()
                         .ghost()
                         .icon(Icon::default().path("icons/alula-trash.svg"))
-                        .tooltip(format!("删除「{name}」"))
+                        .tooltip(tf!("删除「{label}」", "Delete “{label}”"))
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.set_theme_picker(picker, false, w, cx);
                             match picker {
@@ -210,6 +212,11 @@ impl Workspace {
         let prefix = picker.prefix();
         let choices = picker.choices(&self.settings);
         let title = choices.names[choices.current];
+        let title = if choices.current < choices.presets {
+            tr(title)
+        } else {
+            title
+        };
         let view = cx.entity();
         gpui_component::popover::Popover::new("theme-popup")
             .p_1()

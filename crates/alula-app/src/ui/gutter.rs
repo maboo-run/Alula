@@ -1,6 +1,8 @@
 //! Fixed-width annotation lanes. The editor always contains the original source.
 use super::*;
 use alula_core::BlameLine;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::RopeExt;
 use std::sync::OnceLock;
 
@@ -128,7 +130,7 @@ pub(super) fn author_width(font: f32) -> f32 {
 
 pub(super) fn author(l: &BlameLine) -> &str {
     if l.uncommitted {
-        "未提交"
+        tr("未提交")
     } else {
         &l.author
     }
@@ -178,7 +180,7 @@ fn local_date(line: &BlameLine, format: &str) -> String {
 }
 fn commit_hint(line: &BlameLine) -> String {
     if line.uncommitted {
-        return "尚未提交".into();
+        return tr("尚未提交").into();
     }
     let date = local_date(line, "%Y-%m-%d %H:%M");
     format!("{}  ·  {date}\n{}\n{}", line.author, line.id, line.summary)
@@ -192,7 +194,7 @@ pub(super) fn commit_tip(
 ) -> AnyView {
     let text = line
         .map(commit_hint)
-        .unwrap_or_else(|| "该行暂无提交信息".into());
+        .unwrap_or_else(|| tr("该行暂无提交信息").into());
     gpui_component::tooltip::Tooltip::element(move |_, _| {
         div()
             .debug_selector(|| id.clone())
@@ -495,7 +497,7 @@ impl Workspace {
                             .cursor_pointer()
                             .tooltip(move |w, cx| {
                                 let hint = match &marker {
-                                    Marker::Change { .. } => "查看此处改动".to_owned(),
+                                    Marker::Change { .. } => tr("查看此处改动").to_owned(),
                                     Marker::Author(rows) => {
                                         return commit_tip(
                                             rows.rows.get(i),
@@ -506,8 +508,14 @@ impl Workspace {
                                     }
                                     Marker::Go(hint) => hint.clone(),
                                     Marker::Fold { closed, end } => {
-                                        let action = if *closed { "展开" } else { "折叠" };
-                                        format!("{action}第 {}–{} 行", i + 2, end)
+                                        let action =
+                                            if *closed { tr("展开") } else { tr("折叠") };
+                                        tf!(
+                                            "{action}第 {}–{} 行",
+                                            "{action} lines {}–{}",
+                                            i + 2,
+                                            end
+                                        )
                                     }
                                 };
                                 gpui_component::tooltip::Tooltip::new(hint).build(w, cx)

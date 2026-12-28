@@ -1,6 +1,7 @@
 //! The dock reserves space. The hover panel slides over the document at a
 //! constant width so neither the editor nor the tab titles reflow as it moves.
 use super::*;
+use alula_platform::i18n::tr;
 use alula_view::Transition;
 use gpui_component::menu::PopupMenu;
 use std::{cell::Cell, rc::Rc};
@@ -154,9 +155,9 @@ impl Workspace {
             .tooltip(self.shortcut_runtime.hint(
                 "toggleRightTabsPin",
                 if auto {
-                    "固定右侧标签栏"
+                    tr("固定右侧标签栏")
                 } else {
-                    "自动隐藏右侧标签栏"
+                    tr("自动隐藏右侧标签栏")
                 },
             ))
             .on_click(cx.listener(|s, _, w, cx| {

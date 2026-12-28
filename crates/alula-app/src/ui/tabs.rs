@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::menu::ContextMenuExt;
 
 #[derive(Clone)]
@@ -40,11 +42,11 @@ fn tab_filename(id: (&'static str, usize), status: Option<char>, is_dark: bool) 
     };
     // Keep the filename legible on both the hover tint and the active tab background.
     let (label, light, dark) = match mark {
-        'A' | '?' | 'C' => ("新增", 0x0b6e48, 0x71e7a5),
-        '!' => ("冲突", 0xb13532, 0xffbcb9),
-        'D' => ("删除", 0xb13532, 0xffbcb9),
-        'R' => ("改名", 0x714aa7, 0xd9c3ff),
-        _ => ("修改", 0x1f60b0, 0x9ad4ff),
+        'A' | '?' | 'C' => (tr("新增"), 0x0b6e48, 0x71e7a5),
+        '!' => (tr("冲突"), 0xb13532, 0xffbcb9),
+        'D' => (tr("已删除"), 0xb13532, 0xffbcb9),
+        'R' => (tr("改名"), 0x714aa7, 0xd9c3ff),
+        _ => (tr("修改"), 0x1f60b0, 0x9ad4ff),
     };
     title
         .text_color(rgb(if is_dark { dark } else { light }))
@@ -233,7 +235,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.tools.saving {
-            self.warn_switch("关闭文件", cx);
+            self.warn_switch(tr("关闭文件"), cx);
             return;
         }
         if self.page != Page::Code && !self.editing_conflict {
@@ -250,7 +252,7 @@ impl Workspace {
             return;
         }
         if self.editing_conflict {
-            self.status = "请切回源码标签处理未保存的修改".into();
+            self.status = tr("请切回源码标签处理未保存的修改").into();
             self.warn_toast(self.status.clone(), cx);
             return;
         }
@@ -264,9 +266,9 @@ impl Workspace {
         let answer = prompt::ask(
             w,
             PromptLevel::Critical,
-            "关闭前保存修改？",
+            tr("关闭前保存修改？"),
             Some(&message),
-            &["取消", "保存", "放弃修改"],
+            &[tr("取消"), tr("保存"), tr("放弃修改")],
             cx,
         );
         cx.spawn_in(w, async move |weak, cx| {
@@ -320,7 +322,7 @@ impl Workspace {
                 self.tools.editing = false;
                 self.selected = None;
                 self.unload_document();
-                self.status = "选择文件继续阅读".into();
+                self.status = tr("选择文件继续阅读").into();
             }
         }
         self.prune_virtual_sources();
@@ -447,7 +449,7 @@ impl Workspace {
                                                     format!("dirty-tab-dot-{i}")
                                                 }),
                                             )
-                                            .tooltip("未保存 · 点击保存")
+                                            .tooltip(tr("未保存 · 点击保存"))
                                             .disabled(self.busy)
                                             .on_click({
                                                 let target = p.clone();
@@ -468,7 +470,7 @@ impl Workspace {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("依赖"),
+                                            .child(tr("依赖")),
                                     )
                                 }),
                         )
@@ -486,10 +488,10 @@ impl Workspace {
                             d.child(
                                 Button::new(("keep", i))
                                     .debug_selector(|| format!("keep-tab-{i}"))
-                                    .label("临时")
+                                    .label(tr("临时"))
                                     .xsmall()
                                     .ghost()
-                                    .tooltip("点击保留这个临时标签")
+                                    .tooltip(tr("点击保留这个临时标签"))
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         cx.stop_propagation();
                                         s.reading.tabs.open(&keep, TabOpen::Keep);
@@ -525,9 +527,9 @@ impl Workspace {
 
                             let menu = menu.item(
                                 PopupMenuItem::new(if pinned {
-                                    "取消置顶"
+                                    tr("取消置顶")
                                 } else {
-                                    "置顶标签"
+                                    tr("置顶标签")
                                 })
                                 .on_click(move |_, _, cx| {
                                     let _ = v.update(cx, |s, cx| {
@@ -550,19 +552,19 @@ impl Workspace {
                             )
                             .separator();
                             for (id, label, mode) in [
-                                ("tab-close", "关闭此标签", Close::One),
-                                ("tab-close-others", "关闭其他标签", Close::Others),
+                                ("tab-close", tr("关闭此标签"), Close::One),
+                                ("tab-close-others", tr("关闭其他标签"), Close::Others),
                                 (
                                     "tab-close-right",
                                     if right {
-                                        "关闭下方标签"
+                                        tr("关闭下方标签")
                                     } else {
-                                        "关闭右侧标签"
+                                        tr("关闭右侧标签")
                                     },
                                     Close::Right,
                                 ),
-                                ("tab-close-unpinned", "关闭未置顶标签", Close::Unpinned),
-                                ("tab-close-all", "关闭所有标签", Close::All),
+                                ("tab-close-unpinned", tr("关闭未置顶标签"), Close::Unpinned),
+                                ("tab-close-all", tr("关闭所有标签"), Close::All),
                             ] {
                                 let count = s.reading.tabs.closing(&menu_path, mode).len();
                                 let hint = match mode {
@@ -570,7 +572,7 @@ impl Workspace {
                                         s.shortcut_runtime.hint("closeFile", "").trim().to_owned()
                                     }
                                     Close::One => String::new(),
-                                    _ => format!("{count} 个"),
+                                    _ => tf!("{count} 个", "{count}"),
                                 };
                                 let end = view.clone();
                                 let target = menu_path.clone();
@@ -642,8 +644,9 @@ impl Workspace {
                             .border_color(edge)
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(div().flex_1().min_w_0().truncate().child(format!(
+                            .child(div().flex_1().min_w_0().truncate().child(tf!(
                                 "已打开 · {}",
+                                "Open · {}",
                                 tabs.paths().len() + usize::from(self.merge_tab_path().is_some())
                             )))
                             .child(self.right_tabs_pin_button(cx))
@@ -715,8 +718,9 @@ impl Workspace {
                                 .when(!right, |d| d.ml_1())
                                 .px_2()
                                 .gap_1()
-                                .child(div().min_w_0().truncate().child(format!(
+                                .child(div().min_w_0().truncate().child(tf!(
                                     "合并 · {}",
+                                    "Merge · {}",
                                     filename(
                                         &path.file_name().unwrap_or_default().to_string_lossy(),
                                         22

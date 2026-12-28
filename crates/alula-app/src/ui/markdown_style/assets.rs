@@ -5,6 +5,8 @@ use super::{
     rules,
 };
 use crate::ui::live_markdown::figures::remote;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use reqwest::Url;
@@ -91,7 +93,7 @@ impl Bundle {
     fn insert(&mut self, key: PathBuf, data: Vec<u8>) -> Result<()> {
         ensure!(
             self.budget + data.len() <= BUDGET && self.files.len() < 96,
-            "主题资源超出限制"
+            tr("主题资源超出限制")
         );
         self.budget += data.len();
         self.files.insert(key, data);
@@ -99,11 +101,11 @@ impl Bundle {
     }
 
     pub fn stylesheet(&mut self, path: &Path, text: &str) -> Result<String> {
-        let root = path.parent().context("缺少主题目录")?.canonicalize()?;
+        let root = path.parent().context(tr("缺少主题目录"))?.canonicalize()?;
         self.visited.clear();
         self.expand(
             &root,
-            PathBuf::from(path.file_name().context("缺少文件名")?),
+            PathBuf::from(path.file_name().context(tr("缺少文件名"))?),
             text,
             0,
         )
@@ -115,7 +117,7 @@ impl Bundle {
         }
         ensure!(
             depth <= 8 && self.visited.len() <= 32,
-            "主题依赖层级或文件过多"
+            tr("主题依赖层级或文件过多")
         );
         if !self.files.contains_key(&rel) {
             self.insert(rel.clone(), text.as_bytes().to_vec())?;
@@ -149,13 +151,14 @@ impl Bundle {
                         } else {
                             out.push_str(&format!("@media {query}{{{expanded}}}"));
                         }
-                        ensure!(out.len() <= CSS_LIMIT, "主题样式过大");
+                        ensure!(out.len() <= CSS_LIMIT, tr("主题样式过大"));
                     } else {
                         let message = if url.contains(':') || url.starts_with("//") {
-                            "未加载外部样式表".to_owned()
+                            tr("未加载外部样式表").to_owned()
                         } else {
-                            format!(
+                            tf!(
                                 "缺少或无法读取 {}",
+                                "Missing or unreadable: {}",
                                 url.chars().take(60).collect::<String>()
                             )
                         };
@@ -191,7 +194,7 @@ impl Bundle {
                 {
                     ensure!(
                         self.requests.len() < 64 && urls.len() <= 12,
-                        "主题引用的字体过多"
+                        tr("主题引用的字体过多")
                     );
                     let web = urls.iter().find_map(|url| remote::font_url(url));
                     urls.retain(|u| {
@@ -208,13 +211,13 @@ impl Bundle {
                         });
                     } else {
                         self.warnings
-                            .insert("部分字体来源不支持，已使用备用字体".into());
+                            .insert(tr("部分字体来源不支持，已使用备用字体").into());
                     }
                 }
             }
         }
         out.push_str(&text[offset..]);
-        ensure!(out.len() <= CSS_LIMIT, "主题样式过大");
+        ensure!(out.len() <= CSS_LIMIT, tr("主题样式过大"));
         Ok(out)
     }
 
@@ -250,20 +253,20 @@ impl Bundle {
                 }
             }
             self.warnings
-                .insert("部分主题字体未加载，已使用备用字体".into());
+                .insert(tr("部分主题字体未加载，已使用备用字体").into());
         }
     }
 
     fn local_font(&mut self, root: &Path, dir: &Path, alias: &str, url: &str) -> Result<()> {
         if url.starts_with("data:") {
             use base64::Engine;
-            let (_, raw) = url.split_once(";base64,").context("字体编码无效")?;
+            let (_, raw) = url.split_once(";base64,").context(tr("字体编码无效"))?;
             return self.cache_font(
                 alias,
                 base64::engine::general_purpose::STANDARD.decode(raw)?,
             );
         }
-        let key = relative(root, dir, url).context("字体文件不存在")?;
+        let key = relative(root, dir, url).context(tr("字体文件不存在"))?;
         ensure!(
             matches!(
                 key.extension()
@@ -273,7 +276,7 @@ impl Bundle {
                     .as_str(),
                 "otf" | "ttf" | "woff" | "woff2"
             ),
-            "不支持的字体格式"
+            tr("不支持的字体格式")
         );
         if self.font_files.contains(&key) {
             return self.fonts.alias(alias, &self.files[&key]);
@@ -285,7 +288,7 @@ impl Bundle {
     fn store_font(&mut self, alias: &str, key: PathBuf, data: Vec<u8>) -> Result<()> {
         ensure!(
             self.budget + data.len() <= BUDGET && self.files.len() < 96,
-            "主题资源超出限制"
+            tr("主题资源超出限制")
         );
         self.fonts.add(alias, &data)?;
         self.insert(key.clone(), data)?;
@@ -299,7 +302,7 @@ impl Bundle {
     }
 
     pub fn stage(&mut self, root: &Path, name: &str) -> Result<tempfile::TempDir> {
-        ensure!(!root.is_symlink(), "主题目录不可为符号链接");
+        ensure!(!root.is_symlink(), tr("主题目录不可为符号链接"));
         fs::create_dir_all(root)?;
         let prefix: String = name
             .chars()
@@ -333,18 +336,18 @@ fn managed(store: &SettingsStore, name: &str, id: &str) -> Result<(PathBuf, Mani
     let root = store.themes_dir();
     ensure!(
         !root.is_symlink() && Path::new(id).file_name().is_some_and(|v| v == id),
-        "无效主题目录"
+        tr("无效主题目录")
     );
     let dir = root.join(id);
-    ensure!(!dir.is_symlink(), "无效主题目录");
+    ensure!(!dir.is_symlink(), tr("无效主题目录"));
     let m: Manifest = serde_json::from_slice(&local(&dir, Path::new(MARKER), 256 * 1024)?)?;
     ensure!(
         m.theme == name && m.files.len() <= 96 && m.fonts.len() <= 96,
-        "主题目录不匹配"
+        tr("主题目录不匹配")
     );
     ensure!(
         m.fonts.iter().all(|file| m.files.contains(file)),
-        "字体不在主题清单内"
+        tr("字体不在主题清单内")
     );
     for rel in &m.files {
         let ext = rel
@@ -355,17 +358,17 @@ fn managed(store: &SettingsStore, name: &str, id: &str) -> Result<(PathBuf, Mani
         ensure!(
             matches!(ext.as_str(), "css" | "otf" | "ttf" | "woff" | "woff2")
                 || (rel.starts_with(".alula") && ext == "font"),
-            "无效的主题资源类型"
+            tr("无效的主题资源类型")
         );
         ensure!(
             !rel.as_os_str().is_empty()
                 && rel.components().all(|c| matches!(c, Component::Normal(_))),
-            "无效主题文件名"
+            tr("无效主题文件名")
         );
         let mut current = dir.clone();
         for part in rel {
             current.push(part);
-            ensure!(!current.is_symlink(), "主题文件不可为符号链接");
+            ensure!(!current.is_symlink(), tr("主题文件不可为符号链接"));
         }
     }
     Ok((dir, m))
@@ -376,12 +379,15 @@ pub(super) fn restore(store: &SettingsStore, name: &str, id: &str, w: &gpui::Win
     let mut fonts = Fonts::default();
     let mut remaining = BUDGET;
     for path in m.fonts {
-        let hash = m.font_hashes.get(&path).context("旧版字体需要重新导入")?;
+        let hash = m
+            .font_hashes
+            .get(&path)
+            .context(tr("旧版字体需要重新导入"))?;
         let data = local(&dir, &path, fonts::LIMIT.min(remaining))?;
         remaining -= data.len();
         ensure!(
             <[u8; 32]>::from(Sha256::digest(&data)) == *hash,
-            "主题字体已更改"
+            tr("主题字体已更改")
         );
         fonts.add("", &data)?;
     }

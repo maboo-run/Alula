@@ -1,4 +1,5 @@
 use super::*;
+use alula_platform::i18n::tr;
 use gpui_component::popover::{Popover, PopoverState};
 
 // Build one directory only when it is opened. Reuse the same inventory as the
@@ -228,6 +229,6 @@ fn folder_menu(
                     .child(heading),
             )
         })
-        .when(count == 0, |d| d.child("没有可选文件"))
+        .when(count == 0, |d| d.child(tr("没有可选文件")))
         .child(list)
 }

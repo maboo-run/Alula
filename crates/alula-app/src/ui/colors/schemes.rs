@@ -1,5 +1,7 @@
 //! A saved scheme is immutable. Editing it creates a per-scope custom palette.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 type Library = BTreeMap<String, Colors>;
 const CUSTOM: &str = "自定义";
@@ -111,7 +113,7 @@ impl Scope {
             }
             self.library_mut(p).remove(old)
         };
-        let colors = colors.ok_or_else(|| anyhow::anyhow!("配色方案已不存在"))?;
+        let colors = colors.ok_or_else(|| anyhow::anyhow!(tr("配色方案已不存在")))?;
         self.library_mut(p).insert(new.into(), colors);
         Ok(())
     }
@@ -157,7 +159,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         #[cfg(not(test))]
-        anyhow::ensure!(self.settings_store.is_some(), "Alula 设置目录不可用");
+        anyhow::ensure!(self.settings_store.is_some(), tr("Alula 设置目录不可用"));
         if let Some(store) = &self.settings_store {
             store.save(&p)?;
         }
@@ -175,7 +177,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         if let Err(error) = self.commit_colors(p, w, cx) {
-            self.warn_toast(format!("无法保存配色 · {error}"), cx);
+            self.warn_toast(
+                tf!("无法保存配色 · {error}", "Couldn’t save colors · {error}"),
+                cx,
+            );
             return false;
         }
         true
@@ -194,7 +199,8 @@ impl Workspace {
         };
         let mut p = self.settings.clone();
         scope.select(&mut p, name);
-        let message = format!("已应用配色「{name}」");
+        let name = if i < choices.presets { tr(name) } else { name };
+        let message = tf!("已应用配色「{name}」", "Applied “{name}”");
         if self.update_colors(p, w, cx) {
             self.toast(message, cx);
         }
@@ -213,7 +219,7 @@ impl Workspace {
         if !draft.trim().is_empty() {
             let Some(value) = parse_hex(&draft) else {
                 self.color_input.update(cx, |i, cx| i.focus(w, cx));
-                self.warn_toast(INVALID_HEX, cx);
+                self.warn_toast(tr(INVALID_HEX), cx);
                 return;
             };
             entries[self.color_item[usize::from(scope.terminal())]].2 = rgb(value);
@@ -259,13 +265,13 @@ impl Workspace {
             return;
         }
         if name.is_empty() || name.chars().count() > 64 || name.contains(char::is_control) {
-            self.tools.creation_error = Some("请输入 1 到 64 个字符的方案名".into());
+            self.tools.creation_error = Some(tr("请输入 1 到 64 个字符的方案名").into());
         } else if reserved(name) || scope.library(&self.settings).contains_key(name) {
-            self.tools.creation_error = Some("名称已被使用，请换一个名称".into());
+            self.tools.creation_error = Some(tr("名称已被使用，请换一个名称").into());
         } else {
             let mut p = self.settings.clone();
             let (change, message) = match draft {
-                SchemeDraft::Rename(old) => (scope.rename(&mut p, old, name), "配色已重命名为"),
+                SchemeDraft::Rename(old) => (scope.rename(&mut p, old, name), tr("配色已重命名为")),
                 SchemeDraft::Save(colors) => {
                     scope
                         .library_mut(&mut p)
@@ -275,16 +281,21 @@ impl Workspace {
                     p.color_schemes
                         .selected
                         .insert(scope.key(), name.to_owned());
-                    (Ok(()), "已保存配色")
+                    (Ok(()), tr("已保存配色"))
                 }
             };
             match change.and_then(|()| self.commit_colors(p, w, cx)) {
                 Ok(()) => {
                     self.close_dialog(w, cx);
-                    self.toast(format!("{message}「{name}」"), cx);
+                    self.toast(tf!("{message}「{name}」", "{message} “{name}”"), cx);
                     return;
                 }
-                Err(error) => self.tools.creation_error = Some(format!("无法保存配色 · {error}")),
+                Err(error) => {
+                    self.tools.creation_error = Some(tf!(
+                        "无法保存配色 · {error}",
+                        "Couldn’t save colors · {error}"
+                    ))
+                }
             }
         }
         cx.notify();
@@ -297,25 +308,29 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let label = if name == CUSTOM { tr(CUSTOM) } else { &name };
         let detail = if name == CUSTOM {
             if scope.choices(&self.settings).current == 1 {
                 if scope.terminal() || scope.name == "global" {
-                    "删除后将恢复默认配色。"
+                    tr("删除后将恢复默认配色。")
                 } else {
-                    "删除后将继承全局配色。"
+                    tr("删除后将继承全局配色。")
                 }
             } else {
-                "仅删除这组自定义颜色，当前方案保持不变。"
+                tr("仅删除这组自定义颜色，当前方案保持不变。")
             }
         } else {
-            "正在使用的颜色会保留为自定义配色。原始文件会保留。"
+            tr("正在使用的颜色会保留为自定义配色。原始文件会保留。")
         };
         let answer = prompt::ask(
             w,
             PromptLevel::Critical,
-            &format!("删除配色方案「{name}」？"),
+            &tf!(
+                "删除配色方案「{label}」？",
+                "Delete color scheme “{label}”?"
+            ),
             Some(detail),
-            &["取消", "删除"],
+            &[tr("取消"), tr("删除")],
             cx,
         );
         cx.spawn_in(w, async move |weak, cx| {
@@ -326,7 +341,8 @@ impl Workspace {
                 let mut p = s.settings.clone();
                 scope.remove(&mut p, &name);
                 if s.update_colors(p, w, cx) {
-                    s.toast(format!("已删除配色「{name}」"), cx);
+                    let label = if name == CUSTOM { tr(CUSTOM) } else { &name };
+                    s.toast(tf!("已删除配色「{label}」", "Deleted “{label}”"), cx);
                 }
             });
         })
@@ -339,7 +355,7 @@ impl Workspace {
                 files: true,
                 directories: false,
                 multiple: true,
-                prompt: Some("导入 JetBrains 配色".into()),
+                prompt: Some(tr("导入 JetBrains 配色").into()),
             },
             cx,
         );
@@ -349,7 +365,13 @@ impl Workspace {
                 Ok(None) => return,
                 Err(e) => {
                     let _ = weak.update(cx, |s, cx| {
-                        s.warn_toast(format!("无法选择配色文件 · {e}"), cx);
+                        s.warn_toast(
+                            tf!(
+                                "无法选择配色文件 · {e}",
+                                "Couldn’t select scheme file · {e}"
+                            ),
+                            cx,
+                        );
                     });
                     return;
                 }
@@ -382,11 +404,21 @@ impl Workspace {
                 }
                 if let Some(error) = errors.first() {
                     s.warn_toast(
-                        format!("已导入 {count} 个，{} 个导入失败 · {error}", errors.len()),
+                        tf!(
+                            "已导入 {count} 个，{} 个导入失败 · {error}",
+                            "Imported: {count} · Failed: {} · {error}",
+                            errors.len()
+                        ),
                         cx,
                     );
                 } else if count > 0 {
-                    s.toast(format!("已导入 {count} 个配色方案"), cx);
+                    s.toast(
+                        tf!(
+                            "已导入 {count} 个配色方案",
+                            "Color schemes imported: {count}"
+                        ),
+                        cx,
+                    );
                 }
             });
         })
@@ -397,7 +429,7 @@ impl Workspace {
 fn load_scheme(path: &Path, terminal: bool) -> anyhow::Result<(String, Colors)> {
     use std::io::Read;
     let file = std::fs::File::open(path)?;
-    anyhow::ensure!(file.metadata()?.is_file(), "请选择普通文件");
+    anyhow::ensure!(file.metadata()?.is_file(), tr("请选择普通文件"));
     let mut xml = String::new();
     file.take(4 * 1024 * 1024 + 1).read_to_string(&mut xml)?;
     let (title, colors) = read_scheme(&xml, terminal)?;
@@ -411,6 +443,6 @@ fn load_scheme(path: &Path, terminal: bool) -> anyhow::Result<(String, Colors)> 
         .filter(|c| !c.is_control())
         .take(64)
         .collect::<String>();
-    anyhow::ensure!(!name.is_empty(), "配色方案名称为空");
+    anyhow::ensure!(!name.is_empty(), tr("配色方案名称为空"));
     Ok((name, colors))
 }

@@ -1,5 +1,7 @@
 //! Optional local stdio client. The caller owns its lifetime. Reuse a running
 //! server only within one project, language and toolchain.
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod dependencies;
 pub mod editing;
 mod java_candidates;
@@ -72,9 +74,9 @@ pub fn default_command(template: &str, mib: u32) -> std::borrow::Cow<'_, str> {
 /// Replace argv[0] in an editable command, even if the old binary is missing.
 /// An empty field represents the full default command, including its arguments.
 pub fn with_executable(command: &str, default: &str, file: &Path) -> Result<String> {
-    ensure!(file.is_absolute(), "请选择可执行文件的绝对路径");
-    let path = file.to_str().context("无法将此路径保存为 UTF-8 命令")?;
-    ensure!(!path.contains(['\n', '\r']), "程序路径不能包含换行");
+    ensure!(file.is_absolute(), tr("请选择可执行文件的绝对路径"));
+    let path = file.to_str().context(tr("无法将此路径保存为 UTF-8 命令"))?;
+    ensure!(!path.contains(['\n', '\r']), tr("程序路径不能包含换行"));
     let line = if command.trim().is_empty() {
         default
     } else {
@@ -82,7 +84,7 @@ pub fn with_executable(command: &str, default: &str, file: &Path) -> Result<Stri
     };
     let mut words = HOST
         .split(line)
-        .context("命令中的引号不匹配，请先修正参数")?;
+        .context(tr("命令中的引号不匹配，请先修正参数"))?;
     if let Some(first) = words.first_mut()
         && !first.starts_with('-')
     {
@@ -121,7 +123,7 @@ pub fn program_in(
     })?;
     ensure!(
         toolchain::outside(&bin, project),
-        "请使用项目目录外的语言服务器"
+        tr("请使用项目目录外的语言服务器")
     );
     HOST.npm_script(&bin, project)?;
     Ok((bin, args))
@@ -149,7 +151,7 @@ fn command_words(command: &str) -> Result<(String, Vec<String>)> {
     let file = words
         .next()
         .filter(|s| !s.is_empty())
-        .context("请输入语言服务器程序路径")?;
+        .context(tr("请输入语言服务器程序路径"))?;
     Ok((file, words.collect()))
 }
 
@@ -203,7 +205,7 @@ impl Client {
             status: Mutex::new(Arc::new(Report {
                 phase: Phase::Waiting,
                 language: String::new(),
-                detail: "等待首次导航".into(),
+                detail: tr("等待首次导航").into(),
             })),
         }
     }
@@ -219,8 +221,9 @@ impl Client {
         self.update(
             Phase::FileLimit(self.file_mib),
             language,
-            format!(
+            tf!(
                 "源码超过 LSP 单文件上限 {} MiB，可在「语言与工具链 → 高级设置」中调整",
+                "Source exceeds LSP limit of {} MiB. Adjust in Languages & Tools → Advanced",
                 self.file_mib
             ),
         )
@@ -289,7 +292,10 @@ impl Client {
         let missing = Arc::new(Report {
             phase: Phase::MissingPackage,
             language: report.language.clone(),
-            detail: format!("项目依赖未安装 · {package}"),
+            detail: tf!(
+                "项目依赖未安装 · {package}",
+                "Missing project dependency · {package}"
+            ),
         });
         let mut current = self.status.lock().unwrap();
         if Arc::ptr_eq(&current, report) {
@@ -308,7 +314,7 @@ impl Client {
         if s.memory.exceeded() {
             self.update(Phase::Failed, &s.key.language, s.memory.message());
         } else if s.last_used.elapsed() >= idle {
-            self.update(Phase::Idle, "", "空闲已释放，下次导航自动启动".into());
+            self.update(Phase::Idle, "", tr("空闲已释放，下次导航自动启动").into());
         } else {
             return false;
         }
@@ -436,7 +442,11 @@ impl Client {
         let result = (|| -> Result<()> {
             let command = prepared?;
             *session = None;
-            self.update(Phase::Starting, &language, format!("正在预加载 {label}"));
+            self.update(
+                Phase::Starting,
+                &language,
+                tf!("正在预加载 {label}", "Preloading {label}"),
+            );
             let mut service = Session::start(
                 key,
                 command,
@@ -455,7 +465,10 @@ impl Client {
                 self.update(
                     Phase::Ready,
                     &language,
-                    format!("{label} 已启动，索引在后台加载"),
+                    tf!(
+                        "{label} 已启动，索引在后台加载",
+                        "{label} started. Index loading in background"
+                    ),
                 );
             }
             Err(e) => {
@@ -513,7 +526,11 @@ impl Client {
                 .is_none_or(|s| s.key != key || s.memory.exceeded())
             {
                 *session = None;
-                self.update(Phase::Starting, &language, format!("正在启动 {label} 服务"));
+                self.update(
+                    Phase::Starting,
+                    &language,
+                    tf!("正在启动 {label} 服务", "Starting {label} service"),
+                );
                 *session = Some(Session::start(
                     key,
                     command,
@@ -526,7 +543,11 @@ impl Client {
             self.update(
                 Phase::Querying,
                 &language,
-                format!("{label} · 正在查询 {}", search.name),
+                tf!(
+                    "{label} · 正在查询 {}",
+                    "{label} · Looking up {}",
+                    search.name
+                ),
             );
             let response = s.query(search, custom, end, script)?;
             self.released
@@ -538,7 +559,7 @@ impl Client {
         let fallback = if search.local.is_empty() {
             ""
         } else {
-            "，已使用内置导航"
+            tr("，已使用内置导航")
         };
         match result {
             Ok((hits, _)) if !hits.is_empty() || !search.deferred.is_empty() => {
@@ -547,7 +568,11 @@ impl Client {
                 *report = Some(self.update(
                     Phase::Matched,
                     &language,
-                    format!("{label} · 上次导航匹配 {count} 处 · {}", search.name),
+                    tf!(
+                        "{label} · 上次导航匹配 {count} 处 · {}",
+                        "{label} · Last matches: {count} · {}",
+                        search.name
+                    ),
                 ));
                 Some(hits)
             }
@@ -562,11 +587,11 @@ impl Client {
                         search.q.intent,
                         Intent::Implementations | Intent::Interfaces
                     ) {
-                    "服务未返回符合跳转方向的有效声明"
+                    tr("服务未返回符合跳转方向的有效声明")
                 } else if returned_locations {
-                    "服务返回了位置，但无法验证目标文件或行列"
+                    tr("服务返回了位置，但无法验证目标文件或行列")
                 } else {
-                    "服务未返回位置"
+                    tr("服务未返回位置")
                 };
                 *report = Some(self.update(
                     Phase::Empty,
@@ -584,7 +609,7 @@ impl Client {
                     } else {
                         Phase::Waiting
                     };
-                    self.update(phase, &language, "已取消查询".into());
+                    self.update(phase, &language, tr("已取消查询").into());
                     return None;
                 }
                 // A JSON-RPC error is a reply from a live server. Also let a
@@ -893,8 +918,8 @@ enum RequestFailure {
 impl std::fmt::Display for RequestFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::TimedOut => "请求超时",
-            Self::Cancelled => "请求已取消",
+            Self::TimedOut => tr("请求超时"),
+            Self::Cancelled => tr("请求已取消"),
             Self::Rejected(message) => message,
         })
     }
@@ -931,7 +956,7 @@ fn read_packet(reader: &mut impl BufRead) -> Result<Value> {
         let previous = header.len();
         ensure!(
             reader.by_ref().take(8192).read_line(&mut header)? > 0 && header.len() <= 8192,
-            "无效的 LSP 消息头"
+            tr("无效的 LSP 消息头")
         );
         let line = header[previous..].trim();
         if line.is_empty() {
@@ -943,15 +968,15 @@ fn read_packet(reader: &mut impl BufRead) -> Result<Value> {
             length = Some(v.trim().parse::<usize>()?);
         }
     }
-    let len = length.context("缺少消息长度")?;
-    ensure!(len <= 16 * 1024 * 1024, "LSP 响应过大");
+    let len = length.context(tr("缺少消息长度"))?;
+    ensure!(len <= 16 * 1024 * 1024, tr("LSP 响应过大"));
     let mut bytes = vec![0; len];
     reader.read_exact(&mut bytes)?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 fn uri(path: &Path) -> Result<String> {
     Ok(Url::from_file_path(path)
-        .map_err(|_| anyhow::anyhow!("无效的源码路径"))?
+        .map_err(|_| anyhow::anyhow!(tr("无效的源码路径")))?
         .to_string())
 }
 
@@ -1013,7 +1038,7 @@ impl Session {
         if let Some(sdk) = &key.sdk {
             ensure!(
                 !sdk.root.starts_with(&key.root),
-                "不自动执行项目目录中的 SDK"
+                tr("不自动执行项目目录中的 SDK")
             );
             sdk.configure(&mut command)?;
         }
@@ -1034,7 +1059,7 @@ impl Session {
             command.env("NODE_OPTIONS", options);
         }
         let mut child = ProcessGroup::spawn(command).map_err(|e| {
-            anyhow::anyhow!("语言服务器启动失败，{e}。请检查可执行文件和启动脚本的解释器路径")
+            anyhow::anyhow!(tf!("语言服务器启动失败，{e}。请检查可执行文件和启动脚本的解释器路径", "Language server failed to start: {e}. Check the executable and script interpreter paths"))
         })?;
         let mut input = child.take_stdin().unwrap();
         let mut output = BufReader::new(child.take_stdout().unwrap());
@@ -1140,7 +1165,7 @@ impl Session {
                 .as_str()
                 .unwrap_or("utf-16")
                 == "utf-16",
-            "不支持的位置编码"
+            tr("不支持的位置编码")
         );
         s.send(json!({"method":"initialized","params":{}}))?;
         Ok(s)
@@ -1150,7 +1175,7 @@ impl Session {
         packet["jsonrpc"] = json!("2.0");
         self.tx
             .try_send(packet)
-            .map_err(|_| anyhow::anyhow!("服务未响应"))
+            .map_err(|_| anyhow::anyhow!(tr("服务未响应")))
     }
     fn receive(&mut self, timeout: Duration) -> Result<Option<Value>> {
         let packet = match self.rx.recv_timeout(timeout) {
@@ -1158,9 +1183,11 @@ impl Session {
             Err(mpsc::RecvTimeoutError::Timeout) => return Ok(None),
             Err(_) if self.memory.exceeded() => bail!(self.memory.message()),
             Err(_) if self.serial == 1 => {
-                bail!("服务在初始化时退出，请检查「语言与工具链」中的启动参数及本机运行环境")
+                bail!(tr(
+                    "服务在初始化时退出，请检查「语言与工具链」中的启动参数及本机运行环境"
+                ))
             }
-            Err(_) => bail!("服务已退出"),
+            Err(_) => bail!(tr("服务已退出")),
         };
         match packet["method"].as_str() {
             Some("indexingStarted") => self.indexing = Indexing::Running,
@@ -1224,7 +1251,7 @@ impl Session {
                 if !packet["error"].is_null() {
                     let message = packet["error"]["message"]
                         .as_str()
-                        .unwrap_or("服务返回错误")
+                        .unwrap_or(tr("服务返回错误"))
                         .chars()
                         .filter(|c| !c.is_control())
                         .take(180)

@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use navigation::lsp::{Phase, Report};
 
 const ANALYZING: &str = "正在分析符号…";
@@ -38,7 +40,7 @@ impl Workspace {
         previous_rows: Option<usize>,
         cx: &App,
     ) {
-        self.status = ANALYZING.into();
+        self.status = tr(ANALYZING).into();
         self.reading.progress = Some(Progress {
             key: self.session.key(),
             preview: self.secondary_reader(),
@@ -59,7 +61,7 @@ impl Workspace {
         }
         self.reading.jumps.stop_refresh();
         self.reading.invalidate();
-        if self.status == ANALYZING {
+        if self.status == tr(ANALYZING) {
             self.status.clear();
         }
         cx.notify();
@@ -86,7 +88,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(p) = &self.reading.progress else {
-            if self.status == ANALYZING {
+            if self.status == tr(ANALYZING) {
                 self.status.clear();
                 return true;
             }
@@ -117,17 +119,36 @@ impl Workspace {
     pub(super) fn warn_switch(&mut self, action: &str, cx: &mut Context<Self>) {
         let count = self.tools.drafts.len() + usize::from(self.tools.modified);
         let message = if self.tools.saving {
-            format!("文件正在保存，请稍后再{action}")
+            tf!(
+                "文件正在保存，请稍后再{action}",
+                "Saving file. Try again later ({action})"
+            )
         } else if self.busy {
-            format!("当前操作尚未完成，请稍后再{action}")
+            tf!(
+                "当前操作尚未完成，请稍后再{action}",
+                "Operation in progress. Try again later ({action})"
+            )
         } else if self.editing_conflict || self.parked_merge.is_some() {
-            format!("{action}前，请先完成或取消合并编辑")
+            tf!(
+                "{action}前，请先完成或取消合并编辑",
+                "Finish or cancel merge edits first ({action})"
+            )
         } else if count > 1 {
-            format!("有 {count} 个文件未保存，请全部保存后再{action}")
+            tf!(
+                "有 {count} 个文件未保存，请全部保存后再{action}",
+                "Save all unsaved files ({count}) first ({action})"
+            )
         } else if let Some(path) = self.tools.drafts.keys().next().or(self.selected.as_ref()) {
-            format!("{action}前，请先保存「{}」", Self::draft_name(path))
+            tf!(
+                "{action}前，请先保存「{}」",
+                "Save “{}” first ({action})",
+                Self::draft_name(path)
+            )
         } else {
-            format!("{action}前，请先保存当前修改")
+            tf!(
+                "{action}前，请先保存当前修改",
+                "Save your changes first ({action})"
+            )
         };
         self.status.clone_from(&message);
         self.warn_toast(message, cx);
@@ -181,7 +202,7 @@ impl Workspace {
             }
             (
                 "merge-complete",
-                "当前文件的冲突已全部处理，尚未保存".into(),
+                tr("当前文件的冲突已全部处理，尚未保存").into(),
                 self.merge.as_ref()?.complete_until?,
                 false,
             )
@@ -248,29 +269,29 @@ impl Workspace {
             _ => None,
         };
         let (id, caption) = match state.phase {
-            _ if missing.is_some() => ("lsp-missing-module", "Go 缺少依赖"),
-            _ if disabled && !accepted => ("lsp-builtin", "内置导航"),
-            Phase::Starting => ("lsp-starting", "LSP 启动中"),
-            Phase::Querying => ("lsp-querying", "LSP 查询中"),
-            Phase::Idle => ("lsp-idle", "LSP 空闲"),
-            _ if builtin => ("lsp-builtin", "内置导航"),
-            _ if !same && !accepted => ("lsp-waiting", "LSP 待命"),
+            _ if missing.is_some() => ("lsp-missing-module", tr("Go 缺少依赖")),
+            _ if disabled && !accepted => ("lsp-builtin", tr("内置导航")),
+            Phase::Starting => ("lsp-starting", tr("LSP 启动中")),
+            Phase::Querying => ("lsp-querying", tr("LSP 查询中")),
+            Phase::Idle => ("lsp-idle", tr("LSP 空闲")),
+            _ if builtin => ("lsp-builtin", tr("内置导航")),
+            _ if !same && !accepted => ("lsp-waiting", tr("LSP 待命")),
             Phase::Matched if accepted => (
                 "lsp-matched",
                 if state.language == "go" {
-                    "Go LSP 命中"
+                    tr("Go LSP 命中")
                 } else {
-                    "LSP 命中"
+                    tr("LSP 命中")
                 },
             ),
-            Phase::FileLimit(_) => ("lsp-fallback", "超出 LSP 单文件上限"),
-            Phase::MissingPackage if accepted => ("lsp-missing-module", "缺少依赖"),
+            Phase::FileLimit(_) => ("lsp-fallback", tr("超出 LSP 单文件上限")),
+            Phase::MissingPackage if accepted => ("lsp-missing-module", tr("缺少依赖")),
             Phase::Unavailable(caption) if accepted => ("lsp-fallback", caption),
             Phase::Unavailable(caption) => ("lsp-failed", caption),
-            Phase::Empty | Phase::Failed if accepted => ("lsp-fallback", "LSP 回退"),
-            Phase::Waiting => ("lsp-waiting", "LSP 待命"),
-            Phase::Failed => ("lsp-failed", "LSP 异常"),
-            _ => ("lsp-ready", "LSP 运行中"),
+            Phase::Empty | Phase::Failed if accepted => ("lsp-fallback", tr("LSP 回退")),
+            Phase::Waiting => ("lsp-waiting", tr("LSP 待命")),
+            Phase::Failed => ("lsp-failed", tr("LSP 异常")),
+            _ => ("lsp-ready", tr("LSP 运行中")),
         };
         let mut detail = state.detail.clone();
         if let Some(module) = missing {
@@ -279,18 +300,18 @@ impl Workspace {
             detail = if current == Some("vue")
                 && selected.is_some_and(|p| client.config().language_for(p).is_none())
             {
-                "Vue 优先使用内置导航，查询依赖时按需启动 TypeScript 服务".into()
+                tr("Vue 优先使用内置导航，查询依赖时按需启动 TypeScript 服务").into()
             } else if self.settings.lsp_preload
                 && selected.is_none_or(|p| client.config().language_for(p).is_none())
             {
-                "已启用语言服务器，打开支持的源码后自动预加载".into()
+                tr("已启用语言服务器，打开支持的源码后自动预加载").into()
             } else {
-                "已启用语言服务器，首次导航时按需启动".into()
+                tr("已启用语言服务器，首次导航时按需启动").into()
             };
         } else if id == "lsp-builtin" && disabled {
-            detail = "当前语言未勾选 LSP，使用内置导航".into();
+            detail = tr("当前语言未勾选 LSP，使用内置导航").into();
         } else if id == "lsp-builtin" {
-            detail = "本次跳转由内置导航定位".into();
+            detail = tr("本次跳转由内置导航定位").into();
         }
         let color = match id {
             "lsp-matched" => cx.theme().success,

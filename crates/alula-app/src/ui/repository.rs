@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 // Only the active project owns a build. Previously dispatched searches can
 // finish using their own snapshot but cannot publish into the next project.
@@ -88,14 +90,14 @@ impl ProjectFiles {
         // sorted inventory so an unchanged folder needs no second path list.
         let mut missing = std::collections::HashSet::with_capacity(previous.len());
         for file in previous.iter() {
-            anyhow::ensure!(!token.is_cancelled(), "已取消打开文件夹");
+            anyhow::ensure!(!token.is_cancelled(), tr("已取消打开文件夹"));
             missing.insert(file.as_os_str());
         }
         let mut added = Vec::new();
         let mut folders = BTreeSet::new();
         let mut pending = vec![PathBuf::new()];
         while let Some(mut dir) = pending.pop() {
-            anyhow::ensure!(!token.is_cancelled(), "已取消打开文件夹");
+            anyhow::ensure!(!token.is_cancelled(), tr("已取消打开文件夹"));
             let entries = match std::fs::read_dir(root.join(&dir)) {
                 Ok(entries) => entries,
                 Err(e) if dir.as_os_str().is_empty() => return Err(e.into()),
@@ -103,7 +105,7 @@ impl ProjectFiles {
             };
             let mut empty = true;
             for entry in entries.flatten() {
-                anyhow::ensure!(!token.is_cancelled(), "已取消打开文件夹");
+                anyhow::ensure!(!token.is_cancelled(), tr("已取消打开文件夹"));
                 let name = entry.file_name();
                 if name.eq_ignore_ascii_case(".git") {
                     continue;
@@ -142,7 +144,7 @@ impl ProjectFiles {
                 let mut files = Vec::with_capacity(kept + added.len());
                 let mut added = added.into_iter().peekable();
                 for old in previous.iter() {
-                    anyhow::ensure!(!token.is_cancelled(), "已取消打开文件夹");
+                    anyhow::ensure!(!token.is_cancelled(), tr("已取消打开文件夹"));
                     if missing.contains(old.as_os_str()) {
                         continue;
                     }
@@ -194,7 +196,7 @@ fn untracked_folders(
             })
             .build();
         for entry in walk.flatten() {
-            anyhow::ensure!(!token.is_cancelled(), "已取消打开文件夹");
+            anyhow::ensure!(!token.is_cancelled(), tr("已取消打开文件夹"));
             let path = entry.path().strip_prefix(root)?;
             if !has_file(files, path) {
                 result.insert(path.to_owned());
@@ -296,7 +298,7 @@ impl Workspace {
         {
             return;
         }
-        self.status = "正在打开项目…".into();
+        self.status = tr("正在打开项目…").into();
         self.refresh(cx);
     }
     pub(super) fn stop_automatic_refresh(&mut self) {
@@ -395,7 +397,7 @@ impl Workspace {
                     // A new repository above an open folder must not rebase existing tabs or drafts.
                     anyhow::ensure!(
                         !refreshing || project.root == path,
-                        "项目根目录已改变，请重新打开项目"
+                        tr("项目根目录已改变，请重新打开项目")
                     );
                     Ok(project)
                 });
@@ -412,7 +414,7 @@ impl Workspace {
                 files: true,
                 directories: true,
                 multiple: true,
-                prompt: Some("打开".into()),
+                prompt: Some(tr("打开").into()),
             },
             cx,
         );
@@ -446,7 +448,7 @@ impl Workspace {
             if self.overlay == Overlay::Projects {
                 self.close_overlay(window, cx);
             }
-            self.warn_switch("切换项目", cx);
+            self.warn_switch(tr("切换项目"), cx);
             return;
         }
         self.close_overlay(window, cx);
@@ -577,7 +579,7 @@ pub(super) fn refresh_index(
     cancel: &AtomicBool,
 ) -> anyhow::Result<usize> {
     use std::process::{Command, Stdio};
-    anyhow::ensure!(!cancel.load(Ordering::Relaxed), "索引已取消");
+    anyhow::ensure!(!cancel.load(Ordering::Relaxed), tr("索引已取消"));
     if let Some(worker) = worker
         && let Ok(mut child) = Command::new(worker)
             .arg(root)
@@ -595,15 +597,18 @@ pub(super) fn refresh_index(
             if cancel.load(Ordering::Relaxed) {
                 drop(child.stdin.take());
                 child.wait()?;
-                anyhow::bail!("索引已取消");
+                anyhow::bail!(tr("索引已取消"));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         let output = child.wait_with_output()?;
         anyhow::ensure!(
             output.status.success(),
-            "索引失败 {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            tf!(
+                "索引失败 {}",
+                "Indexing failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )
         );
         return Ok(std::str::from_utf8(&output.stdout)?.trim().parse()?);
     }

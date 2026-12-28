@@ -1,6 +1,7 @@
 //! A merge owns its own three inputs and undo history, independent of the
 //! normal source tab for the same path. Never rebuild them on tab switches.
 use super::*;
+use alula_platform::tf;
 
 pub(in crate::ui) struct Parked {
     pub(in crate::ui) path: PathBuf,
@@ -61,7 +62,7 @@ impl Workspace {
         self.content_loaded = true;
         self.editing_conflict = true;
         self.merge = Some(tab.draft);
-        self.status = format!("{} 行", self.content.lines().count());
+        self.status = tf!("{} 行", "Lines: {}", self.content.lines().count());
         for (input, offset) in [&self.source_left, &self.editor, &self.source_right]
             .into_iter()
             .zip(tab.offsets)

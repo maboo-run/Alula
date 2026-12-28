@@ -1,3 +1,5 @@
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod crash;
 #[cfg(target_os = "macos")]
 #[path = "bin/alula-index.rs"]
@@ -52,7 +54,13 @@ fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
 }
 
 #[cfg(any(target_os = "macos", not(test)))]
-const WINDOW_MENU: &std::ffi::CStr = c"窗口";
+fn window_menu() -> &'static std::ffi::CStr {
+    if alula_platform::i18n::english() {
+        c"Window"
+    } else {
+        c"窗口"
+    }
+}
 
 // Show the live shortcut labels without registering a second set of global
 // key bindings that would also intercept editing and terminal shortcuts.
@@ -61,7 +69,7 @@ fn install_menus(keys: &shortcuts::Runtime, cx: &App) {
     // GPUI only registers an English "Window" menu with AppKit. Reattach
     // the localized menu whenever changing shortcuts replaces the menu bar.
     #[cfg(not(test))]
-    alula_platform::desktop::install_window_menu(WINDOW_MENU, keys.resolve("cmd-m").is_none());
+    alula_platform::desktop::install_window_menu(window_menu(), keys.resolve("cmd-m").is_none());
 }
 
 fn application_menus(keys: &shortcuts::Runtime) -> Vec<Menu> {
@@ -69,47 +77,56 @@ fn application_menus(keys: &shortcuts::Runtime) -> Vec<Menu> {
         Menu {
             name: "Alula".into(),
             items: vec![
-                MenuItem::action("设置…", ShowSettings),
+                MenuItem::action(tr("设置…"), ShowSettings),
                 MenuItem::separator(),
-                MenuItem::action("退出 Alula", Quit),
+                MenuItem::action(tr("退出 Alula"), Quit),
             ],
         },
         Menu {
-            name: "文件".into(),
+            name: tr("文件").into(),
             items: vec![
-                MenuItem::action("打开文件夹或文件…", OpenRepository),
+                MenuItem::action(tr("打开文件夹或文件…"), OpenRepository),
                 MenuItem::action(
                     keys.open_path_shortcut().map_or_else(
-                        || "指定项目或文件路径…".to_string(),
-                        |key| format!("指定项目或文件路径…   {}", shortcuts::label(key)),
+                        || tr("指定项目或文件路径…").to_string(),
+                        |key| {
+                            tf!(
+                                "指定项目或文件路径…   {}",
+                                "Open Project or File by Path…   {}",
+                                shortcuts::label(key)
+                            )
+                        },
                     ),
                     ui::OpenPath,
                 ),
-                MenuItem::action(keys.hint("quickOpen", "快速打开文件…"), ui::QuickOpen),
-                MenuItem::action("刷新", Refresh),
+                MenuItem::action(keys.hint("quickOpen", tr("快速打开文件…")), ui::QuickOpen),
+                MenuItem::action(tr("刷新"), Refresh),
             ],
         },
         Menu {
-            name: "导航".into(),
+            name: tr("导航").into(),
             items: vec![
-                MenuItem::action(keys.hint("back", "后退"), ui::NavigateBack),
-                MenuItem::action(keys.hint("forward", "前进"), ui::NavigateForward),
+                MenuItem::action(keys.hint("back", tr("后退")), ui::NavigateBack),
+                MenuItem::action(keys.hint("forward", tr("前进")), ui::NavigateForward),
                 MenuItem::separator(),
-                MenuItem::action(keys.hint("declaration", "跳转到声明"), ui::GoDeclaration),
                 MenuItem::action(
-                    keys.hint("implementation", "跳转到实现"),
+                    keys.hint("declaration", tr("跳转到声明")),
+                    ui::GoDeclaration,
+                ),
+                MenuItem::action(
+                    keys.hint("implementation", tr("跳转到实现")),
                     ui::GoImplementation,
                 ),
-                MenuItem::action(keys.hint("references", "查找引用"), ui::FindReferences),
-                MenuItem::action(keys.hint("goLine", "跳转行号…"), ui::GoLine),
+                MenuItem::action(keys.hint("references", tr("查找引用")), ui::FindReferences),
+                MenuItem::action(keys.hint("goLine", tr("跳转行号…")), ui::GoLine),
                 MenuItem::separator(),
-                MenuItem::action(keys.hint("search", "搜索项目代码"), SearchProject),
-                MenuItem::action(keys.hint("terminal", "打开终端"), ToggleTerminal),
+                MenuItem::action(keys.hint("search", tr("搜索项目代码")), SearchProject),
+                MenuItem::action(keys.hint("terminal", tr("打开终端")), ToggleTerminal),
             ],
         },
         #[cfg(target_os = "macos")]
         Menu {
-            name: WINDOW_MENU.to_str().unwrap().into(),
+            name: window_menu().to_str().unwrap().into(),
             items: vec![], // AppKit supplies and validates the window commands.
         },
     ]
@@ -138,12 +155,18 @@ fn main() {
         let _ = send.send(batch);
     });
     app.run(move |cx| {
+        let startup_settings = Workspace::settings_store().and_then(|store| store.load().ok());
+        let language = startup_settings
+            .as_ref()
+            .map(|p| p.ui_language)
+            .unwrap_or_default();
         gpui_component::init(cx);
+        gpui_component::set_locale(language.apply());
         palette::register_languages();
         Theme::change(ThemeMode::Dark, None, cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         let mut dimensions = size(px(1440.), px(920.));
-        if let Some(settings) = Workspace::settings_store().and_then(|store| store.load().ok())
+        if let Some(settings) = startup_settings
             && settings.restore_window
             && let (Some(width), Some(height)) = (settings.window.width, settings.window.height)
             && let Some(display) = cx.primary_display()

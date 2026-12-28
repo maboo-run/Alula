@@ -1,6 +1,8 @@
 //! Export a snapshot of the visible editor, including its unsaved draft.
 //! The path picker runs on the UI thread. Parsing and file I/O do not.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Context as _, Result, ensure};
 use std::io::Write;
 
@@ -35,13 +37,13 @@ impl Workspace {
             .debug_selector(|| "markdown-export".into())
             .small()
             .ghost()
-            .label("导出")
-            .tooltip("导出当前内容，包含未保存的编辑")
+            .label(tr("导出"))
+            .tooltip(tr("导出当前内容，包含未保存的编辑"))
             .dropdown_menu(move |mut menu, _, _| {
                 for (label, format) in [
-                    ("导出 HTML…", Format::Html),
+                    (tr("导出 HTML…"), Format::Html),
                     #[cfg(target_os = "macos")]
-                    ("导出 PDF…", Format::Pdf),
+                    (tr("导出 PDF…"), Format::Pdf),
                 ] {
                     let view = view.clone();
                     menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
@@ -62,7 +64,7 @@ impl Workspace {
         }
         let text = self.reader.read(cx).value();
         if text.len() > MAX_BYTES {
-            self.status = "导出文档最大为 2 MiB，请分篇导出".into();
+            self.status = tr("导出文档最大为 2 MiB，请分篇导出").into();
             cx.notify();
             return;
         }
@@ -91,7 +93,7 @@ impl Workspace {
                 Ok(Ok(Some(path))) => {
                     let _ = weak.update(cx, |s, cx| {
                         if s.repo_generation == generation {
-                            s.status = "正在导出 Markdown…".into();
+                            s.status = tr("正在导出 Markdown…").into();
                             cx.notify();
                         }
                     });
@@ -107,8 +109,8 @@ impl Workspace {
                     return;
                 }
                 s.status = match result {
-                    Ok(path) => format!("已导出 {}", path.display()),
-                    Err(error) => format!("导出失败 · {error}"),
+                    Ok(path) => tf!("已导出 {}", "Exported {}", path.display()),
+                    Err(error) => tf!("导出失败 · {error}", "Export failed · {error}"),
                 };
                 cx.notify();
             });
@@ -118,7 +120,7 @@ impl Workspace {
 }
 
 fn save(text: &str, title: &str, mut path: PathBuf, format: Format) -> Result<PathBuf> {
-    ensure!(text.len() <= MAX_BYTES, "导出文档最大为 2 MiB");
+    ensure!(text.len() <= MAX_BYTES, tr("导出文档最大为 2 MiB"));
     let ext = format.extension();
     if path.extension().is_none() {
         path.set_extension(ext);
@@ -126,13 +128,13 @@ fn save(text: &str, title: &str, mut path: PathBuf, format: Format) -> Result<Pa
     ensure!(
         path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case(ext)),
-        "请选择 .{ext} 文件"
+        tf!("请选择 .{ext} 文件", "Choose a .{ext} file")
     );
-    ensure!(!path.try_exists()?, "目标文件已存在，请改用新文件名");
+    ensure!(!path.try_exists()?, tr("目标文件已存在，请改用新文件名"));
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let prepared = extensions(text, format)?;
     let text = prepared.as_deref().unwrap_or(text);
-    let mut output = tempfile::NamedTempFile::new_in(path.parent().context("未选择导出目录")?)?;
+    let mut output = tempfile::NamedTempFile::new_in(path.parent().context(tr("未选择导出目录"))?)?;
     match format {
         Format::Html => {
             let mut writer = std::io::BufWriter::new(&mut output);
@@ -216,7 +218,7 @@ fn extensions(text: &str, format: Format) -> Result<Option<String>> {
     if !toc.is_empty() {
         ensure!(
             toc.len().saturating_mul(directives.len()) <= 4 * MAX_BYTES,
-            "目录展开后超出导出上限"
+            tr("目录展开后超出导出上限")
         );
         edits.extend(directives.into_iter().map(|r| (r, toc.clone())));
     }
@@ -227,7 +229,10 @@ fn extensions(text: &str, format: Format) -> Result<Option<String>> {
     let mut output = String::with_capacity(text.len());
     let mut copied = 0;
     for (range, value) in edits {
-        output.push_str(text.get(copied..range.start).context("导出段落范围无效")?);
+        output.push_str(
+            text.get(copied..range.start)
+                .context(tr("导出段落范围无效"))?,
+        );
         output.push_str(&value);
         copied = range.end;
     }
@@ -276,8 +281,10 @@ fn html(text: &str, title: &str, out: &mut impl Write) -> Result<()> {
                             AlignKind::Right => "right",
                             _ => "left",
                         };
-                        marked
-                            .push_str(text.get(copied..pos.start.offset).context("表格范围无效")?);
+                        marked.push_str(
+                            text.get(copied..pos.start.offset)
+                                .context(tr("表格范围无效"))?,
+                        );
                         write!(marked, "<!--{token:x}:{name}-->")?;
                         copied = pos.start.offset + bytes;
                     }
@@ -292,7 +299,7 @@ fn html(text: &str, title: &str, out: &mut impl Write) -> Result<()> {
                         let close = if tag.value.starts_with("</") { "/" } else { "" };
                         marked.push_str(
                             text.get(copied..pos.start.offset)
-                                .context("按键标签范围无效")?,
+                                .context(tr("按键标签范围无效"))?,
                         );
                         write!(marked, "<{close}kbd-{token:x}>")?;
                         copied = pos.end.offset;
@@ -306,7 +313,7 @@ fn html(text: &str, title: &str, out: &mut impl Write) -> Result<()> {
                         {
                             marked.push_str(
                                 text.get(copied..start + span.start)
-                                    .context("表情范围无效")?,
+                                    .context(tr("表情范围无效"))?,
                             );
                             marked.push_str(emoji);
                             copied = start + span.end;
@@ -331,12 +338,12 @@ fn html(text: &str, title: &str, out: &mut impl Write) -> Result<()> {
         for id in refs {
             budget = budget
                 .checked_sub(*lengths.get(id).unwrap_or(&0))
-                .context("重复链接展开后超出导出上限")?;
+                .context(tr("重复链接展开后超出导出上限"))?;
         }
     }
     let mut openings = String::from(r"<h[1-6]>");
     let text = if copied > 0 {
-        marked.push_str(text.get(copied..).context("表格范围无效")?);
+        marked.push_str(text.get(copied..).context(tr("表格范围无效"))?);
         write!(
             openings,
             r#"|<(th|td)(?: align="(?:left|center|right)")?>&lt;!--{token:x}:(left|center|right)--&gt;"#

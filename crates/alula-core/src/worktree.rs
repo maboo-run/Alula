@@ -1,4 +1,6 @@
 use alula_platform::fs::{FileOrLink, open_file_or_link};
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Context, Result, ensure};
 use std::{
     io::{ErrorKind, Read},
@@ -27,7 +29,7 @@ pub fn read(root: &Path, path: &Path) -> Result<Option<Vec<u8>>> {
 /// Resolve against the open checkout, never the process directory. Collapse
 /// leading parents of the canonical root only. Later components may be links.
 pub fn worktree_target(root: &Path, input: &Path) -> Result<PathBuf> {
-    ensure!(!input.as_os_str().is_empty(), "请输入目标路径");
+    ensure!(!input.as_os_str().is_empty(), tr("请输入目标路径"));
     if input.is_absolute() {
         return Ok(input.to_owned());
     }
@@ -44,7 +46,7 @@ pub fn worktree_target(root: &Path, input: &Path) -> Result<PathBuf> {
         parts.next();
     }
     target.push(parts.as_path());
-    ensure!(target.is_absolute(), "无法确定工作树的完整路径");
+    ensure!(target.is_absolute(), tr("无法确定工作树的完整路径"));
     Ok(target)
 }
 
@@ -95,24 +97,25 @@ impl crate::Repository {
     /// never resetting an existing ref or implicitly guessing a remote.
     pub fn create_worktree(&self, path: &Path, branch: &str, base: Option<&str>) -> Result<()> {
         let path = worktree_target(self.root(), path)?;
-        ensure!(!branch.is_empty(), "请输入或选择本地分支");
-        ensure!(base != Some(""), "请输入或选择起点");
-        self.check_branch_name(branch).context("本地分支名无效")?;
+        ensure!(!branch.is_empty(), tr("请输入或选择本地分支"));
+        ensure!(base != Some(""), tr("请输入或选择起点"));
+        self.check_branch_name(branch)
+            .context(tr("本地分支名无效"))?;
         self.write(|| {
-            ensure!(!path.try_exists()?, "目标目录已存在，请选择新路径");
+            ensure!(!path.try_exists()?, tr("目标目录已存在，请选择新路径"));
             let local = format!("refs/heads/{branch}");
             let existing = self.optional_resolve(&local, "commit")?.is_some();
             let mut args = crate::os_args(&["worktree", "add"]);
             let start = if let Some(base) = base {
-                ensure!(!existing, "本地分支已存在，请切换到已有分支");
+                ensure!(!existing, tr("本地分支已存在，请切换到已有分支"));
                 args.extend(crate::os_args(&["-b", branch]));
                 self.resolve(base, "commit")
-                    .context("起点不是有效提交或引用")?
+                    .context(tr("起点不是有效提交或引用"))?
             } else {
-                ensure!(existing, "未找到已有本地分支");
+                ensure!(existing, tr("未找到已有本地分支"));
                 ensure!(
                     self.branch_worktree(&local)?.is_none(),
-                    "该分支已在工作树中检出"
+                    tr("该分支已在工作树中检出")
                 );
                 branch.to_owned()
             };
@@ -131,18 +134,18 @@ impl crate::Repository {
             let trees = self.worktrees()?;
             ensure!(
                 trees.iter().skip(1).any(|p| p == path),
-                "不能删除主工作树或未登记的路径"
+                tr("不能删除主工作树或未登记的路径")
             );
-            let root = path.canonicalize().context("工作树目录已失效")?;
+            let root = path.canonicalize().context(tr("工作树目录已失效"))?;
             ensure!(
                 root == path && root != self.root,
-                "不能删除当前工作树或替换后的路径"
+                tr("不能删除当前工作树或替换后的路径")
             );
             let linked =
                 Self::open_with_options(&root, Some(self.git.clone()), self.token.clone())?;
             ensure!(
                 linked.root == root && std::sync::Arc::ptr_eq(&self.writes, &linked.writes),
-                "工作树不属于当前仓库"
+                tr("工作树不属于当前仓库")
             );
             ensure!(
                 linked
@@ -153,10 +156,15 @@ impl crate::Repository {
                         "--ignored"
                     ])?
                     .is_empty(),
-                "工作树含改动、未跟踪或被忽略的文件，请先处理"
+                tr("工作树含改动、未跟踪或被忽略的文件，请先处理")
             );
             self.git_path(&["worktree", "remove", "--"], path)
-                .map_err(|e| anyhow::anyhow!("移除失败，请检查工作树锁定状态和本地改动 · {e}"))?;
+                .map_err(|e| {
+                    anyhow::anyhow!(tf!(
+                        "移除失败，请检查工作树锁定状态和本地改动 · {e}",
+                        "Removal failed. Check worktree lock and local changes · {e}"
+                    ))
+                })?;
             Ok(())
         })
     }

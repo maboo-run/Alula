@@ -1,4 +1,6 @@
 //! Per-appearance editor and terminal colors. Import data only, never external resources.
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod schemes;
 use super::*;
 use crate::terminal_ui;
@@ -73,12 +75,12 @@ fn parse_hex(value: &str) -> Option<u32> {
         .flatten()
 }
 fn read_scheme(xml: &str, terminal: bool) -> anyhow::Result<(Option<String>, Colors)> {
-    anyhow::ensure!(xml.len() <= 4 * 1024 * 1024, "配色文件不能超过 4 MB");
+    anyhow::ensure!(xml.len() <= 4 * 1024 * 1024, tr("配色文件不能超过 4 MB"));
     let doc = roxmltree::Document::parse(xml)?;
     let root = doc.root_element();
     anyhow::ensure!(
         root.has_tag_name("scheme"),
-        "请选择 JetBrains .icls 配色文件"
+        tr("请选择 JetBrains .icls 配色文件")
     );
     let options = root
         .children()
@@ -103,7 +105,8 @@ fn read_scheme(xml: &str, terminal: bool) -> anyhow::Result<(Option<String>, Col
     };
     let mut colors = Colors::new();
     let mut add = |key: &str, value: &str| -> anyhow::Result<()> {
-        let c = parse_hex(value).ok_or_else(|| anyhow::anyhow!("无效的配色值 · {key}"))?;
+        let c = parse_hex(value)
+            .ok_or_else(|| anyhow::anyhow!(tf!("无效的配色值 · {key}", "Invalid color · {key}")))?;
         colors.insert(key.into(), c);
         Ok(())
     };
@@ -157,7 +160,7 @@ fn read_scheme(xml: &str, terminal: bool) -> anyhow::Result<(Option<String>, Col
             }
         }
     }
-    anyhow::ensure!(!colors.is_empty(), "未发现此区域支持的配色项");
+    anyhow::ensure!(!colors.is_empty(), tr("未发现此区域支持的配色项"));
     let name = root
         .attribute("name")
         .map(str::trim)
@@ -266,8 +269,8 @@ impl Workspace {
                     (
                         terminal_ui::key(i),
                         match i {
-                            16 => "正文".into(),
-                            17 => "背景".into(),
+                            16 => tr("正文").into(),
+                            17 => tr("背景").into(),
                             _ => format!("ANSI {i}"),
                         },
                         terminal_ui::preview(i, cx),
@@ -283,7 +286,7 @@ impl Workspace {
                         _ => style.syntax.style(key).and_then(|s| s.color),
                     }
                     .unwrap_or(cx.theme().foreground);
-                    (key.to_string(), name.into(), color.to_rgb())
+                    (key.to_string(), tr(name).into(), color.to_rgb())
                 })
                 .collect()
         }
@@ -324,7 +327,7 @@ impl Workspace {
                                 .small()
                                 .icon(IconName::ChevronsUpDown)
                                 .label(if self.color_scope == "global" {
-                                    "全局默认"
+                                    tr("全局默认")
                                 } else {
                                     self.color_scope
                                 })
@@ -335,7 +338,7 @@ impl Workspace {
                                         let view = view.clone();
                                         menu = menu.item(
                                             PopupMenuItem::new(if name == "global" {
-                                                "全局默认"
+                                                tr("全局默认")
                                             } else {
                                                 name
                                             })
@@ -357,8 +360,8 @@ impl Workspace {
                         Button::new("save-scheme")
                             .debug_selector(|| "save-scheme".into())
                             .small()
-                            .label("另存为…")
-                            .tooltip("将当前颜色保存为新方案")
+                            .label(tr("另存为…"))
+                            .tooltip(tr("将当前颜色保存为新方案"))
                             .on_click(
                                 cx.listener(move |s, _, w, cx| s.begin_save_scheme(scope, w, cx)),
                             ),
@@ -368,7 +371,7 @@ impl Workspace {
                         Button::new("import-icls")
                             .debug_selector(|| "import-icls".into())
                             .small()
-                            .label("导入 JetBrains 配色…")
+                            .label(tr("导入 JetBrains 配色…"))
                             .on_click(
                                 cx.listener(move |s, _, w, cx| s.import_colors(scope, w, cx)),
                             ),
@@ -378,9 +381,9 @@ impl Workspace {
                             .debug_selector(|| "reset-palette".into())
                             .small()
                             .label(if !terminal && self.color_scope != "global" {
-                                "恢复全局继承"
+                                tr("恢复全局继承")
                             } else {
-                                "恢复默认"
+                                tr("恢复默认")
                             })
                             .disabled(!self.settings.colors.contains_key(&scope_key))
                             .on_click(
@@ -441,7 +444,7 @@ impl Workspace {
                         Button::new("save-color")
                             .debug_selector(|| "apply-color".into())
                             .small()
-                            .label("应用颜色")
+                            .label(tr("应用颜色"))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 if let Some(value) = parse_hex(&s.color_input.read(cx).value()) {
                                     let mut p = s.settings.clone();
@@ -451,10 +454,10 @@ impl Workspace {
                                         .or_default()
                                         .insert(key.clone(), value);
                                     if s.update_colors(p, w, cx) {
-                                        s.toast("已更新配色", cx);
+                                        s.toast(tr("已更新配色"), cx);
                                     }
                                 } else {
-                                    s.warn_toast(INVALID_HEX, cx);
+                                    s.warn_toast(tr(INVALID_HEX), cx);
                                 }
                             })),
                     ),

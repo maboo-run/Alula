@@ -1,4 +1,6 @@
 use crate::{Repository, path_args, validate_path};
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
 
@@ -62,11 +64,11 @@ impl Repository {
         end: usize,
     ) -> Result<Vec<(Commit, String)>> {
         validate_path(path)?;
-        ensure!(start > 0 && end >= start, "行号超出文件范围");
+        ensure!(start > 0 && end >= start, tr("行号超出文件范围"));
         let id = self.resolve(revision, "commit")?;
         let lines = format!(
             "{start},{end}:{}",
-            path.to_str().context("文件路径不是 UTF-8")?
+            path.to_str().context(tr("文件路径不是 UTF-8"))?
         );
         // NUL framing keeps commit messages independent of patch syntax.
         let format = format!(
@@ -155,7 +157,7 @@ impl Repository {
         self.validate_worktree_path(path)?;
         ensure!(
             line > 0 && line <= displayed.split_inclusive(|b| *b == b'\n').count(),
-            "行号超出文件范围"
+            tr("行号超出文件范围")
         );
         let range = format!("{line},{line}");
         let args = path_args(
@@ -177,7 +179,7 @@ impl Repository {
         parse_blame(&output.stdout)?
             .into_iter()
             .find(|item| item.line == line)
-            .context("未找到当前行的提交记录")
+            .context(tr("未找到当前行的提交记录"))
     }
 
     pub fn blame(&self, path: &Path, revision: Option<&str>) -> Result<Vec<BlameLine>> {
@@ -286,7 +288,7 @@ impl Repository {
         validate_path(path)?;
         let author = |rev: &str| -> Result<String> {
             let Some(id) = self.optional_resolve(rev, "commit")? else {
-                return Ok("无此文件".into());
+                return Ok(tr("无此文件").into());
             };
             let out = self.git_path(
                 &["log", "-1", "--no-renames", "--format=%an", &id, "--"],
@@ -294,7 +296,7 @@ impl Repository {
             )?;
             let name = String::from_utf8_lossy(&out).trim_end().to_owned();
             Ok(if name.is_empty() {
-                "无此文件".into()
+                tr("无此文件").into()
             } else {
                 name
             })
@@ -313,11 +315,11 @@ impl Repository {
                         .any(|c| c.path == path && c.in_scope(true));
                 [
                     if pending {
-                        "未提交".into()
+                        tr("未提交").into()
                     } else {
                         author("HEAD")?
                     },
-                    "未提交".into(),
+                    tr("未提交").into(),
                 ]
             }
         })
@@ -346,7 +348,7 @@ impl Repository {
     fn identity(&self, key: &str) -> Result<String> {
         let line = String::from_utf8(self.git(&["var", key])?)?;
         // Git appends the unix time and timezone to each ident.
-        let end = line.rfind('>').context("Git 身份不可用")?;
+        let end = line.rfind('>').context(tr("Git 身份不可用"))?;
         Ok(line[..=end].to_owned())
     }
 
@@ -379,7 +381,7 @@ impl Repository {
         let email = identity
             .rsplit_once('<')
             .and_then(|(_, v)| v.strip_suffix('>'))
-            .context("Git 作者邮箱不可用")?;
+            .context(tr("Git 作者邮箱不可用"))?;
         let Some(base) = self.personal_branch_base()? else {
             return Ok(Default::default());
         };
@@ -434,7 +436,7 @@ impl Repository {
                 .strip_prefix("refs/heads/")
                 .or_else(|| name.strip_prefix("refs/remotes/"))
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("标签 {}", name.trim_start_matches("refs/tags/")));
+                .unwrap_or_else(|| tf!("标签 {}", "Tag {}", name.trim_start_matches("refs/tags/")));
             scope.labels.entry(oid.into()).or_default().push(label);
         }
         if revision == Some("HEAD") {
@@ -464,12 +466,12 @@ impl Repository {
         }
         let query = query.trim();
         if let Some(filter) = query.strip_prefix("lines:") {
-            let (range, path) = filter.split_once(':').context("请指定行号和文件路径")?;
+            let (range, path) = filter.split_once(':').context(tr("请指定行号和文件路径"))?;
             validate_path(Path::new(path))?;
-            let (start, end) = range.split_once('-').context("请指定起止行号")?;
+            let (start, end) = range.split_once('-').context(tr("请指定起止行号"))?;
             let (start, end) = (start.parse::<usize>()?, end.parse::<usize>()?);
-            ensure!(start > 0 && end >= start, "行号范围无效");
-            ensure!(scope.tips.len() == 1, "行历史需要选定一个分支或提交");
+            ensure!(start > 0 && end >= start, tr("行号范围无效"));
+            ensure!(scope.tips.len() == 1, tr("行历史需要选定一个分支或提交"));
             let output = self.git(&[
                 "log",
                 "-z",
@@ -697,7 +699,7 @@ impl Repository {
                 && line.split_ascii_whitespace().nth(3) == Some(hash)
                 && let Some(id) = commit.take()
             {
-                anyhow::ensure!(found.is_none(), "此版本对应多个提交");
+                anyhow::ensure!(found.is_none(), tr("此版本对应多个提交"));
                 found = Some(id.to_owned());
             }
         }
@@ -706,7 +708,7 @@ impl Repository {
         {
             return self.blame(path, Some(&id));
         }
-        anyhow::bail!("无法核对此侧的提交版本")
+        anyhow::bail!(tr("无法核对此侧的提交版本"))
     }
 }
 

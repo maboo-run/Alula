@@ -2,6 +2,8 @@
 //! The symbol index only identifies candidate files. Read the current method
 //! sets before displaying an arrow, just as we do on an explicit jump.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug)]
@@ -190,11 +192,15 @@ pub fn go_markers(
     Ok(locations
         .into_iter()
         .map(|(row, (position, interface, labels))| {
-            let action = if interface { "查看实现" } else { "实现" };
+            let action = if interface {
+                tr("查看实现")
+            } else {
+                tr("实现")
+            };
             let count = labels.len();
             let mut list = labels.into_iter().take(3).collect::<Vec<_>>().join("、");
             if count > 3 {
-                list.push_str(&format!(" 等 {count} 项"))
+                list.push_str(&tf!(" 等 {count} 项", " and others ({count} total)"))
             }
             (
                 row,

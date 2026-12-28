@@ -1,5 +1,7 @@
 use super::*;
 use alula_core::RefKind;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use workbench::compact;
 
 const REF_HEIGHT: f32 = 34.;
@@ -94,15 +96,18 @@ impl Workspace {
             } else {
                 rgb(0x197751)
             };
-            tip.push_str(&format!(" · 上游 {}", short(&t.upstream)));
+            tip.push_str(&tf!(" · 上游 {}", " · Upstream {}", short(&t.upstream)));
             for (id, arrow, count, meaning, color) in [
-                ("behind", "↓", t.behind, "落后", cx.theme().primary),
-                ("ahead", "↑", t.ahead, "领先", Hsla::from(up_color)),
+                ("behind", "↓", t.behind, tr("落后"), cx.theme().primary),
+                ("ahead", "↑", t.ahead, tr("领先"), Hsla::from(up_color)),
             ] {
                 if count == 0 {
                     continue;
                 }
-                tip.push_str(&format!("  {arrow} {meaning} {count} 个提交"));
+                tip.push_str(&tf!(
+                    "  {arrow} {meaning} {count} 个提交",
+                    "  {arrow} {count} {meaning}"
+                ));
                 content = content.child(
                     div()
                         .debug_selector(|| format!("branch-{id}-{count}"))
@@ -208,7 +213,7 @@ impl Workspace {
             return;
         };
         if self.busy || self.has_any_edits(cx) {
-            self.status = "切换前请等待操作完成并处理未保存的文件".into();
+            self.status = tr("切换前请等待操作完成并处理未保存的文件").into();
             cx.notify();
             return;
         }
@@ -228,18 +233,18 @@ impl Workspace {
         let request = self.branch_request;
         let g = self.repo_generation;
         let title = if name.starts_with("refs/tags/") {
-            "检出标签会进入分离 HEAD，继续吗？"
+            tr("检出标签会进入分离 HEAD，继续吗？")
         } else if name.starts_with("refs/remotes/") {
-            "切换到跟踪该远程分支的本地分支，若不存在则新建？"
+            tr("切换到跟踪该远程分支的本地分支，若不存在则新建？")
         } else {
-            "切换分支？"
+            tr("切换分支？")
         };
         let answer = prompt::ask(
             w,
             PromptLevel::Warning,
             title,
             Some(&name),
-            &["取消", "切换"],
+            &[tr("取消"), tr("切换")],
             cx,
         );
         cx.spawn_in(w, async move |weak, cx| {
@@ -250,7 +255,7 @@ impl Workspace {
                         && s.overlay == Overlay::Branches
                     {
                         s.overlay = Overlay::None;
-                        s.operation("切换分支", move |repo| repo.branch_switch(&name), cx);
+                        s.operation(tr("切换分支"), move |repo| repo.branch_switch(&name), cx);
                     }
                 });
             }
@@ -271,15 +276,15 @@ impl Workspace {
         let file = self.can_commit_file();
         let icon = |name| gpui_component::Icon::new(name).small().into_any_element();
         let actions = [
-            (icon(IconName::Plus), "新建分支…"),
-            (icon(IconName::Check), "提交当前文件…"),
-            (icon(IconName::CircleCheck), "提交暂存区…"),
+            (icon(IconName::Plus), tr("新建分支…")),
+            (icon(IconName::Check), tr("提交当前文件…")),
+            (icon(IconName::CircleCheck), tr("提交暂存区…")),
             (refresh_icon().small().into_any_element(), "Fetch"),
             (icon(IconName::ArrowDown), "Pull…"),
             (icon(IconName::ArrowUp), "Push…"),
             (icon(IconName::Inbox), "Stash…"),
             (icon(IconName::FolderOpen), "Worktree…"),
-            (icon(IconName::Plus), "新建 Worktree…"),
+            (icon(IconName::Plus), tr("新建 Worktree…")),
         ];
         let card = popover_card(cx)
             .flex()
@@ -298,7 +303,7 @@ impl Workspace {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .flex_1()
-                            .child("分支与 Git 操作"),
+                            .child(tr("分支与 Git 操作")),
                     )
                     .child(
                         div()
@@ -398,9 +403,10 @@ impl Workspace {
                                                             })
                                                             .xsmall()
                                                             .ghost()
-                                                            .label("历史")
-                                                            .tooltip(format!(
+                                                            .label(tr("历史"))
+                                                            .tooltip(tf!(
                                                                 "查看 {} 的提交历史  ⌥↵",
+                                                                "View commit history for {}  ⌥↵",
                                                                 copy
                                                             ))
                                                             .on_click(cx.listener(
@@ -448,7 +454,13 @@ impl Workspace {
                                                         })
                                                         .xsmall(),
                                                     )
-                                                    .child(["本地分支", "远程分支", "标签"][group])
+                                                    .child(
+                                                        [
+                                                            tr("本地分支"),
+                                                            tr("远程分支"),
+                                                            tr("标签"),
+                                                        ][group],
+                                                    )
                                                     .child(
                                                         div()
                                                             .rounded_full()
@@ -489,7 +501,7 @@ impl Workspace {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Git 操作"),
+                                    .child(tr("Git 操作")),
                             )
                             .children(actions.into_iter().enumerate().map(|(i, (icon, label))| {
                                 Button::new(("branch-action", i))
@@ -508,9 +520,9 @@ impl Workspace {
                                             .child(label),
                                     )
                                     .tooltip(match i {
-                                        1 if !file => "仅限选中含未暂存修改的已跟踪文件",
-                                        2 if !self.commit_ready() => "暂存区没有可提交的改动",
-                                        1 | 2 | 4 | 5 if !attached => "请先切换到本地分支",
+                                        1 if !file => tr("仅限选中含未暂存修改的已跟踪文件"),
+                                        2 if !self.commit_ready() => tr("暂存区没有可提交的改动"),
+                                        1 | 2 | 4 | 5 if !attached => tr("请先切换到本地分支"),
                                         _ => label,
                                     })
                                     .disabled(

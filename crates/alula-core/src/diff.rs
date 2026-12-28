@@ -1,4 +1,5 @@
 use crate::{Repository, path_args, path_from_git, records, validate_path};
+use alula_platform::i18n::tr;
 use anyhow::{Result, ensure};
 use std::path::{Path, PathBuf};
 
@@ -252,7 +253,7 @@ impl Repository {
                 !selected.is_empty()
                     && selected.len() == hunks.len()
                     && selected.iter().all(|i| *i < offsets.len()),
-                "请选择有效且不重复的改动块"
+                tr("请选择有效且不重复的改动块")
             );
             ensure!(
                 diff.patch.starts_with(b"diff --git ")
@@ -262,7 +263,7 @@ impl Repository {
                         .filter(|line| line.starts_with(b"diff --git "))
                         .count()
                         == 1,
-                "仅支持单文件文本补丁"
+                tr("仅支持单文件文本补丁")
             );
             if action == HunkAction::Rollback {
                 ensure!(
@@ -272,7 +273,7 @@ impl Repository {
                         && self.status()?.iter().any(|change| change.path == path
                             && change.worktree == 'M'
                             && !change.conflicted()),
-                    "仅允许回滚已跟踪的普通文件修改"
+                    tr("仅允许回滚已跟踪的普通文件修改")
                 );
             }
             let header = &diff.patch[..offsets[0]];
@@ -427,7 +428,7 @@ pub struct Rollback {
 
 impl Repository {
     pub fn review_rollback(&self, paths: &[PathBuf]) -> Result<Rollback> {
-        ensure!(!paths.is_empty(), "没有可回滚的文件");
+        ensure!(!paths.is_empty(), tr("没有可回滚的文件"));
         let changes = self.status()?;
         let eligible: std::collections::BTreeSet<_> = changes
             .iter()
@@ -441,17 +442,17 @@ impl Repository {
             self.validate_worktree_path(path)?;
             ensure!(
                 eligible.contains(path),
-                "仅可回滚已跟踪文件的未暂存修改或删除，请刷新"
+                tr("仅可回滚已跟踪文件的未暂存修改或删除，请刷新")
             );
             match self.root().join(path).symlink_metadata() {
-                Ok(m) => ensure!(m.is_file(), "仅支持普通文件"),
+                Ok(m) => ensure!(m.is_file(), tr("仅支持普通文件")),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
                 Err(e) => return Err(e.into()),
             }
             args.push(path.into());
         }
         let patch = self.run_os(&args, None, &[0])?.stdout;
-        ensure!(!patch.is_empty(), "文件已改变，请刷新");
+        ensure!(!patch.is_empty(), tr("文件已改变，请刷新"));
         Ok(Rollback {
             root: self.root().to_owned(),
             paths: paths.to_owned(),
@@ -463,7 +464,7 @@ impl Repository {
         self.write(|| {
             ensure!(
                 self.review_rollback(&reviewed.paths)? == reviewed,
-                "文件已改变，请重新检查差异"
+                tr("文件已改变，请重新检查差异")
             );
             let mut args = crate::os_args(&["restore", "--worktree", "--"]);
             args.extend(reviewed.paths.into_iter().map(PathBuf::into_os_string));

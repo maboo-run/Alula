@@ -4,6 +4,8 @@ use crate::{
     SearchHit, SearchOptions, SearchReport,
     files::{check_cancel, search_listed},
 };
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Result, ensure};
 use std::{
     path::{Path, PathBuf},
@@ -33,7 +35,7 @@ fn location(query: &str) -> Result<(&str, usize, usize)> {
             && n.bytes().all(|b| b.is_ascii_digit())
         {
             let value = n.parse::<usize>()?;
-            ensure!(value > 0, "行和列从 1 开始");
+            ensure!(value > 0, tr("行和列从 1 开始"));
             return Ok(Some((path, value)));
         }
         Ok(None)
@@ -43,7 +45,7 @@ fn location(query: &str) -> Result<(&str, usize, usize)> {
         && end.bytes().all(|b| b.is_ascii_digit())
         && let Some((path, first)) = number(prefix)?
     {
-        ensure!(end.parse::<usize>()? >= first, "结束行不能早于起始行");
+        ensure!(end.parse::<usize>()? >= first, tr("结束行不能早于起始行"));
         return Ok((path, first, 1));
     }
     let Some((path, tail)) = number(query)? else {
@@ -156,9 +158,12 @@ pub fn project_lookup(
                 line,
                 column,
                 text: if located {
-                    format!("定位到第 {line} 行，第 {column} 列")
+                    tf!(
+                        "定位到第 {line} 行，第 {column} 列",
+                        "Line {line}, column {column}"
+                    )
                 } else {
-                    "项目文件".into()
+                    tr("项目文件").into()
                 },
             });
         }

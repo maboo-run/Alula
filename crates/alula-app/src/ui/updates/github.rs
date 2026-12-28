@@ -1,5 +1,7 @@
 //! The release workflow publishes vX.Y.Z tags with a platform archive and a
 //! sha256sum sidecar. Never use server-provided file names as local paths.
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use reqwest::{Client, Url, header, redirect};
 use sha2::{Digest, Sha256};
@@ -24,10 +26,10 @@ impl Version {
             parts
                 .next()
                 .and_then(|n| n.parse().ok())
-                .context("版本号无效")
+                .context(tr("版本号无效"))
         };
         let version = Self(next()?, next()?, next()?);
-        ensure!(version.to_string() == text, "仅支持正式版本号");
+        ensure!(version.to_string() == text, tr("仅支持正式版本号"));
         Ok(version)
     }
 
@@ -55,13 +57,13 @@ fn client(redirects: redirect::Policy, seconds: u64) -> Result<Client> {
         .connect_timeout(Duration::from_secs(6))
         .timeout(Duration::from_secs(seconds))
         .build()
-        .context("无法初始化更新服务")
+        .context(tr("无法初始化更新服务"))
 }
 
 fn release_version(location: &str) -> Result<Version> {
     let tag = location
         .strip_prefix(&format!("{RELEASES}/tag/v"))
-        .context("未找到正式版本")?;
+        .context(tr("未找到正式版本"))?;
     Version::parse(tag)
 }
 
@@ -72,18 +74,21 @@ async fn latest() -> Result<Version> {
         .head(format!("{RELEASES}/latest"))
         .send()
         .await
-        .context("无法连接 GitHub，请检查网络后重试")?;
+        .context(tr("无法连接 GitHub，请检查网络后重试"))?;
     ensure!(
         response.status().is_redirection(),
-        "无法获取最新版本（{}）",
-        response.status()
+        tf!(
+            "无法获取最新版本（{}）",
+            "Can’t get latest version ({})",
+            response.status()
+        )
     );
     release_version(
         response
             .headers()
             .get(header::LOCATION)
             .and_then(|v| v.to_str().ok())
-            .context("未找到正式版本")?,
+            .context(tr("未找到正式版本"))?,
     )
 }
 
@@ -109,17 +114,20 @@ async fn asset(client: &Client, url: &str) -> Result<reqwest::Response> {
         .get(url)
         .send()
         .await
-        .context("无法连接 GitHub 下载服务")?;
+        .context(tr("无法连接 GitHub 下载服务"))?;
     ensure!(
         response.status() == reqwest::StatusCode::OK,
-        "无法获取安装包或校验文件（{}）",
-        response.status()
+        tf!(
+            "无法获取安装包或校验文件（{}）",
+            "Can’t fetch installer or checksum ({})",
+            response.status()
+        )
     );
     Ok(response)
 }
 
 fn checksum(bytes: &[u8], name: &str) -> Result<String> {
-    let text = std::str::from_utf8(bytes).context("校验文件无效")?;
+    let text = std::str::from_utf8(bytes).context(tr("校验文件无效"))?;
     let mut fields = text.split_whitespace();
     let hash = fields.next().unwrap_or_default();
     ensure!(
@@ -127,13 +135,13 @@ fn checksum(bytes: &[u8], name: &str) -> Result<String> {
             && hash.bytes().all(|b| b.is_ascii_hexdigit())
             && fields.next() == Some(name)
             && fields.next().is_none(),
-        "校验文件与安装包不匹配"
+        tr("校验文件与安装包不匹配")
     );
     Ok(hash.to_ascii_lowercase())
 }
 
 pub(super) async fn download(version: Version, path: &Path) -> Result<()> {
-    let name = version.filename().context("此平台请前往发布页下载")?;
+    let name = version.filename().context(tr("此平台请前往发布页下载"))?;
     let suffix = if name.ends_with(".tar.gz") {
         ".tar.gz"
     } else if name.ends_with(".dmg") {
@@ -145,9 +153,9 @@ pub(super) async fn download(version: Version, path: &Path) -> Result<()> {
         path.file_name()
             .and_then(|s| s.to_str())
             .is_some_and(|s| s.ends_with(suffix)),
-        "请保留 {suffix} 文件扩展名"
+        tf!("请保留 {suffix} 文件扩展名", "Keep the {suffix} extension")
     );
-    ensure!(!path.try_exists()?, "文件已存在，请选择其他文件名");
+    ensure!(!path.try_exists()?, tr("文件已存在，请选择其他文件名"));
     let url = format!("{RELEASES}/download/v{version}/{name}");
     let client = client(
         redirect::Policy::custom(|attempt| {
@@ -161,8 +169,8 @@ pub(super) async fn download(version: Version, path: &Path) -> Result<()> {
     )?;
     let mut sidecar = asset(&client, &format!("{url}.sha256")).await?;
     let mut bytes = Vec::new();
-    while let Some(chunk) = sidecar.chunk().await.context("读取校验文件失败")? {
-        ensure!(bytes.len() + chunk.len() <= 1024, "校验文件过大");
+    while let Some(chunk) = sidecar.chunk().await.context(tr("读取校验文件失败"))? {
+        ensure!(bytes.len() + chunk.len() <= 1024, tr("校验文件过大"));
         bytes.extend_from_slice(&chunk);
     }
     let expected = checksum(&bytes, &name)?;
@@ -171,23 +179,28 @@ pub(super) async fn download(version: Version, path: &Path) -> Result<()> {
 }
 
 async fn save_verified(mut response: reqwest::Response, path: &Path, expected: &str) -> Result<()> {
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().context("请选择保存目录")?)
-        .context("无法写入所选目录")?;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().context(tr("请选择保存目录"))?)
+        .context(tr("无法写入所选目录"))?;
     let mut digest = Sha256::new();
     let mut size = 0;
-    while let Some(chunk) = response.chunk().await.context("下载中断，请重试")? {
+    while let Some(chunk) = response.chunk().await.context(tr("下载中断，请重试"))? {
         size += chunk.len();
-        ensure!(size <= MAX_SIZE, "安装包超过 256 MiB");
+        ensure!(size <= MAX_SIZE, tr("安装包超过 256 MiB"));
         digest.update(&chunk);
-        temp.write_all(&chunk).context("写入安装包失败")?;
+        temp.write_all(&chunk).context(tr("写入安装包失败"))?;
     }
     ensure!(
         size > 0 && format!("{:x}", digest.finalize()) == expected,
-        "SHA-256 校验失败，已丢弃下载文件"
+        tr("SHA-256 校验失败，已丢弃下载文件")
     );
-    temp.as_file().sync_all().context("无法写入磁盘")?;
-    temp.persist_noclobber(path)
-        .map_err(|e| anyhow!("无法保存安装包 · {}", e.error))?;
+    temp.as_file().sync_all().context(tr("无法写入磁盘"))?;
+    temp.persist_noclobber(path).map_err(|e| {
+        anyhow!(tf!(
+            "无法保存安装包 · {}",
+            "Can’t save installer · {}",
+            e.error
+        ))
+    })?;
     Ok(())
 }
 

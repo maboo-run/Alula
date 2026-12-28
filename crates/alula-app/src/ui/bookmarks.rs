@@ -1,5 +1,7 @@
 use super::*;
 use alula_platform::Bookmark;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 // Source snippets are ephemeral. Keep them out of settings.json and never
 // read files on the render thread. Dropping this snapshot cancels its task.
@@ -14,7 +16,7 @@ fn preview_lines(marks: &[Bookmark], limit: usize) -> Vec<String> {
     for (i, mark) in marks.iter().enumerate() {
         groups.entry(&mark.path).or_insert_with(Vec::new).push(i);
     }
-    let mut lines = vec!["无法读取书签文件".to_owned(); marks.len()];
+    let mut lines = vec![tr("无法读取书签文件").to_owned(); marks.len()];
     for (path, positions) in groups {
         let Ok(source) = navigation::SourceId::project(&marks[positions[0]].root, path) else {
             continue;
@@ -29,9 +31,9 @@ fn preview_lines(marks: &[Bookmark], limit: usize) -> Vec<String> {
                 byte: mark.byte,
             };
             lines[i] = match navigation::restore_line(source.clone(), &text, pos, mark.digest) {
-                Ok(t) if t.line.is_empty() => "空行".into(),
+                Ok(t) if t.line.is_empty() => tr("空行").into(),
                 Ok(t) => t.line,
-                Err(_) => "原行已变化或无法定位".into(),
+                Err(_) => tr("原行已变化或无法定位").into(),
             };
         }
     }
@@ -125,10 +127,15 @@ impl Workspace {
         };
         if let Some(i) = self.settings.bookmarks.iter().position(|b| *b == mark) {
             self.settings.bookmarks.remove(i);
-            self.toast("已移除书签", cx)
+            self.toast(tr("已移除书签"), cx)
         } else {
             self.toast(
-                format!("已添加书签 · {}:{}", mark.path.display(), pos.row + 1),
+                tf!(
+                    "已添加书签 · {}:{}",
+                    "Bookmark added · {}:{}",
+                    mark.path.display(),
+                    pos.row + 1
+                ),
                 cx,
             );
             self.settings.bookmarks.insert(0, mark)
@@ -158,7 +165,7 @@ impl Workspace {
                 self.settings.bookmarks.insert(0, b)
             }
             self.save_settings();
-            self.toast("书签已保存", cx);
+            self.toast(tr("书签已保存"), cx);
             cx.notify()
         }
     }
@@ -209,9 +216,9 @@ impl Workspace {
                         .p_3()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(
+                        .child(tr(
                             "单击行号添加书签，再次单击移除。右键点击源码或文件大纲可添加备注。",
-                        ),
+                        )),
                 )
             })
             .children(items.into_iter().enumerate().map(|(i, b)| {
@@ -326,7 +333,7 @@ impl Workspace {
                             .xsmall()
                             .ghost()
                             .icon(IconName::Ellipsis)
-                            .tooltip("编辑书签备注")
+                            .tooltip(tr("编辑书签备注"))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 cx.stop_propagation();
                                 s.edit_note(note.clone(), w, cx)
@@ -338,7 +345,7 @@ impl Workspace {
                             .xsmall()
                             .ghost()
                             .icon(IconName::Close)
-                            .tooltip("移除书签")
+                            .tooltip(tr("移除书签"))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 cx.stop_propagation();
                                 s.settings.bookmarks.retain(|other| *other != b);

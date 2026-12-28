@@ -1,5 +1,6 @@
 //! Block commands operate on mdast byte ranges; blank lines have no AST node.
 use super::*;
+use alula_platform::i18n::tr;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Format {
@@ -123,7 +124,7 @@ impl Format {
             body = body.split('\n').map(unmark).collect::<Vec<_>>().join("\n");
         }
         if let Self::Fence(lang, sample) = self {
-            let value = if body.is_empty() { sample } else { &body };
+            let value = if body.is_empty() { tr(sample) } else { &body };
             let fence =
                 "`".repeat(3.max(value.split(|c| c != '`').map(str::len).max().unwrap_or(0) + 1));
             let open = format!("{fence}{lang}{nl}");

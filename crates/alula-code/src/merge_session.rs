@@ -1,4 +1,5 @@
 use crate::{ConflictBlock, ConflictChoice, conflicts};
+use alula_platform::i18n::tr;
 use anyhow::{Result, ensure};
 use std::{collections::VecDeque, ops::Range};
 
@@ -51,7 +52,7 @@ pub struct MergeSession {
 impl MergeSession {
     pub fn new(source: String) -> Result<Self> {
         let blocks = conflicts(&source)?;
-        ensure!(!blocks.is_empty(), "没有可编辑的冲突块");
+        ensure!(!blocks.is_empty(), tr("没有可编辑的冲突块"));
         let newline = if source.contains("\r\n") {
             "\r\n"
         } else {

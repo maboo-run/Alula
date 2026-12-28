@@ -1,5 +1,6 @@
 use super::*;
 use alula_core::BlameLine;
+use alula_platform::i18n::tr;
 
 type Rows = Arc<gutter::BlameRows>;
 
@@ -178,7 +179,7 @@ pub(super) fn lane(
                 .text_color(color)
                 .pt_2()
                 .pl_1()
-                .child("暂无记录")
+                .child(tr("暂无记录"))
         })
         .child(
             canvas(

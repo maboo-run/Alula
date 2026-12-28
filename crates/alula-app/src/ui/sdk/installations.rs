@@ -1,5 +1,6 @@
 //! Read local metadata on the discovery worker. Never start an SDK to get its version.
 use super::*;
+use alula_platform::i18n::tr;
 use std::collections::BTreeMap;
 
 pub(in crate::ui) struct SdkLocation {
@@ -31,8 +32,8 @@ pub(super) fn label(field: usize) -> &'static str {
         Kind::Java => "JDK",
         Kind::Php => "PHP CLI",
         Kind::C => "C SDK",
-        Kind::Rust => "Rust 工具链",
-        Kind::Node => "Node.js（共享）",
+        Kind::Rust => tr("Rust 工具链"),
+        Kind::Node => tr("Node.js（共享）"),
     }
 }
 

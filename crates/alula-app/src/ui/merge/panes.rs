@@ -1,6 +1,8 @@
 //! Three continuous documents. Gutters live outside the horizontally scrolling
 //! inputs and use the same measured row height as the text.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::input::RopeExt;
 
 #[derive(Clone)]
@@ -21,9 +23,17 @@ fn file_button(
     cx: &mut Context<Workspace>,
 ) -> Button {
     let (id, icon, hint) = if side == Ours {
-        ("merge-file-ours", IconName::ChevronRight, "采用左侧文件")
+        (
+            "merge-file-ours",
+            IconName::ChevronRight,
+            tr("采用左侧文件"),
+        )
     } else {
-        ("merge-file-theirs", IconName::ChevronLeft, "采用右侧文件")
+        (
+            "merge-file-theirs",
+            IconName::ChevronLeft,
+            tr("采用右侧文件"),
+        )
     };
     let available = MergeDraft::file(&draft.versions, side).is_some();
     Button::new(id)
@@ -48,11 +58,11 @@ fn file_button(
         )
         .disabled(!enabled || !available)
         .tooltip(if !available {
-            "此侧没有可采用的文本文件"
+            tr("此侧没有可采用的文本文件")
         } else if enabled {
             hint
         } else {
-            "正在保存"
+            tr("正在保存")
         })
         .on_click(
             cx.listener(move |s, _, w, cx| s.merge_action(MergeAction::AcceptFile(side), w, cx)),
@@ -78,7 +88,7 @@ fn block_controls(
             .rounded(px(3.))
             .ghost()
             .icon(icon)
-            .tooltip(if can_choose { hint } else { "正在保存" })
+            .tooltip(if can_choose { hint } else { tr("正在保存") })
             .disabled(!can_choose || disabled)
             .on_click(move |_, w, cx| {
                 let _ = target.update(cx, |s, cx| s.merge_action(action, w, cx));
@@ -101,9 +111,9 @@ fn block_controls(
             },
             IconName::Undo2,
             if left {
-                "恢复左侧选项"
+                tr("恢复左侧选项")
             } else {
-                "恢复右侧选项"
+                tr("恢复右侧选项")
             },
             MergeAction::Restore(i, side),
             false,
@@ -114,32 +124,32 @@ fn block_controls(
                 if left { "ignore-ours" } else { "ignore-theirs" },
                 IconName::Close,
                 if left {
-                    "只保留右侧"
+                    tr("只保留右侧")
                 } else {
-                    "只保留左侧"
+                    tr("只保留左侧")
                 },
                 MergeAction::Ignore(i, side),
                 false,
             )
         };
         let (icon, hint) = if mark.chosen {
-            (IconName::Check, "已采用此侧")
+            (IconName::Check, tr("已采用此侧"))
         } else if left {
             (
                 IconName::ArrowRight,
                 if append {
-                    "追加左侧改动"
+                    tr("追加左侧改动")
                 } else {
-                    "采用左侧改动"
+                    tr("采用左侧改动")
                 },
             )
         } else {
             (
                 IconName::ArrowLeft,
                 if append {
-                    "追加右侧改动"
+                    tr("追加右侧改动")
                 } else {
-                    "采用右侧改动"
+                    tr("采用右侧改动")
                 },
             )
         };
@@ -486,7 +496,7 @@ impl Workspace {
                         .flex_shrink_0()
                         .text_xs()
                         .text_color(quiet)
-                        .child(if edit { "可编辑" } else { "只读" }),
+                        .child(if edit { tr("可编辑") } else { tr("只读") }),
                 );
             let header = div()
                 .flex()
@@ -525,9 +535,17 @@ impl Workspace {
             .overflow_hidden()
             .border_t_1()
             .border_color(border)
-            .child(pane(0, format!("当前版本  ·  {left}"), accent))
-            .child(pane(1, "合并结果".into(), accent))
-            .child(pane(2, format!("传入版本  ·  {right}"), incoming))
+            .child(pane(
+                0,
+                tf!("当前版本  ·  {left}", "Current  ·  {left}"),
+                accent,
+            ))
+            .child(pane(1, tr("合并结果").into(), accent))
+            .child(pane(
+                2,
+                tf!("传入版本  ·  {right}", "Incoming  ·  {right}"),
+                incoming,
+            ))
             .children(rails);
         let anchors: Vec<_> = (0..m.total())
             .map(|i| columns.map(|rows| rows[i].clone()))

@@ -1,6 +1,7 @@
 //! TypeScript sees a virtual sibling of a Vue component. Never write it to the
 //! checkout or turn a location in that sibling into a reader or history entry.
 use super::*;
+use alula_platform::i18n::tr;
 
 const SOURCE_DEFINITION: &str = "_typescript.goToSourceDefinition";
 
@@ -46,7 +47,7 @@ impl Session {
         let path = PathBuf::from(path);
         ensure!(
             !source.root().join(&path).try_exists()?,
-            "Vue 脚本临时路径与已有文件冲突"
+            tr("Vue 脚本临时路径与已有文件冲突")
         );
         source.at(source.origin().clone(), &path)
     }

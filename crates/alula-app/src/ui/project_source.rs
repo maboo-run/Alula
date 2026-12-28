@@ -1,6 +1,7 @@
 //! Retain just the visible text document of each open project. Keeping the
 //! input also keeps its shaped lines, folds, selection and fractional scroll.
 use super::*;
+use alula_platform::i18n::tr;
 
 pub(super) struct SourceView {
     reader: Entity<InputState>,
@@ -166,7 +167,7 @@ impl Workspace {
         self.status = if source.git_path().is_some() {
             String::new()
         } else {
-            "只读依赖".into()
+            tr("只读依赖").into()
         };
         self.caret = self.reader.read(cx).cursor();
         self.folding.blocks = view.blocks;

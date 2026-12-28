@@ -1,4 +1,5 @@
 //! Resolve the subset of CSS that maps to native Markdown elements.
+use alula_platform::i18n::tr;
 use anyhow::{Result, ensure};
 use std::collections::BTreeMap;
 
@@ -15,7 +16,7 @@ pub(super) fn tree(text: &str) -> Result<tree_sitter::Tree> {
     parser.set_language(&tree_sitter_css::LANGUAGE.into())?;
     parser
         .parse(text, None)
-        .ok_or_else(|| anyhow::anyhow!("无法解析 CSS"))
+        .ok_or_else(|| anyhow::anyhow!(tr("无法解析 CSS")))
 }
 
 fn normalize(raw: &str) -> Option<String> {
@@ -78,24 +79,24 @@ fn selectors(node: tree_sitter::Node, text: &str, parents: &[String]) -> Result<
     let mut out = vec![];
     for sel in node.named_children(&mut node.walk()) {
         let raw = &text[sel.byte_range()];
-        ensure!(raw.len() <= 4096, "主题选择器过长");
+        ensure!(raw.len() <= 4096, tr("主题选择器过长"));
         for parent in parents {
             let s = if raw.contains('&') {
                 raw.replace('&', parent)
             } else {
                 format!("{parent} {raw}")
             };
-            ensure!(s.len() <= 8192, "嵌套选择器过长");
+            ensure!(s.len() <= 8192, tr("嵌套选择器过长"));
             let s = s.trim();
             if let Some((prefix, group)) = s.split_once(":is(").or_else(|| s.split_once(":where("))
                 && let Some(group) = group.strip_suffix(')')
             {
                 for tag in group.split(',') {
-                    ensure!(out.len() < 128, "选择器组合过多");
+                    ensure!(out.len() < 128, tr("选择器组合过多"));
                     out.push(format!("{prefix}{}", tag.trim()));
                 }
             } else {
-                ensure!(out.len() < 128, "选择器组合过多");
+                ensure!(out.len() < 128, tr("选择器组合过多"));
                 out.push(s.to_owned());
             }
         }
@@ -117,7 +118,7 @@ impl<'a> Rules<'a> {
         dark: bool,
         depth: usize,
     ) -> Result<()> {
-        ensure!(depth < 24, "CSS 嵌套层级过多");
+        ensure!(depth < 24, tr("CSS 嵌套层级过多"));
         let targets = parents
             .iter()
             .filter_map(|s| {

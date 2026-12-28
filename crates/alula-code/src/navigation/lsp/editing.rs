@@ -1,6 +1,8 @@
 //! One edit lease on the existing navigation session. Only the worker touches
 //! the transport. Keep the previous end position, never the previous buffer.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use std::ops::Range;
 
 mod items;
@@ -112,7 +114,7 @@ impl Editor {
         let (key, label, command) = self
             .client
             .prepare(id, &go, sdk.as_ref(), &self.roots)
-            .context("当前语言没有配置服务")?;
+            .context(tr("当前语言没有配置服务"))?;
         if slot
             .as_ref()
             .is_none_or(|s| s.key != key || s.memory.exceeded())
@@ -120,8 +122,11 @@ impl Editor {
             let command = command?;
             check_cancel(&self.closed)?;
             *slot = None;
-            self.client
-                .update(Phase::Starting, &key.language, format!("正在启动 {label}"));
+            self.client.update(
+                Phase::Starting,
+                &key.language,
+                tf!("正在启动 {label}", "Starting {label}"),
+            );
             let language = key.language.clone();
             match Session::start(
                 key,
@@ -132,8 +137,11 @@ impl Editor {
             ) {
                 Ok(session) => {
                     *slot = Some(session);
-                    self.client
-                        .update(Phase::Ready, &language, format!("{label} 已启动"));
+                    self.client.update(
+                        Phase::Ready,
+                        &language,
+                        tf!("{label} 已启动", "{label} started"),
+                    );
                 }
                 Err(e) => {
                     self.client.update(Phase::Failed, &language, e.to_string());
@@ -154,18 +162,18 @@ impl Editor {
         let id = &self.source;
         ensure!(
             id.git_path().is_some() && self.client.enabled_for(id.path()),
-            "当前文件未启用语言服务器"
+            tr("当前文件未启用语言服务器")
         );
         ensure!(
             text.len() <= self.client.file_limit_bytes() && text.is_char_boundary(at),
-            "文件过大或位置无效"
+            tr("文件过大或位置无效")
         );
         let lang = LanguageId::detect(id.path());
         let mut slot = self
             .client
             .session
             .lock()
-            .map_err(|_| anyhow::anyhow!("服务不可用"))?;
+            .map_err(|_| anyhow::anyhow!(tr("服务不可用")))?;
         // A checked save can finish on the same frame as "save and lock".
         // Flush it only to the existing lease, never start a server for a closed file.
         let flush = request == Request::Save && slot.as_ref().is_some_and(|s| self.owns(s));
@@ -221,7 +229,7 @@ impl Editor {
                 900
             });
         if request == Request::Format {
-            ensure!(caps.format, "当前语言服务器不支持格式化");
+            ensure!(caps.format, tr("当前语言服务器不支持格式化"));
             let options = json!({"tabSize":if lang==LanguageId::Rust {4}else{2},"insertSpaces":lang!=LanguageId::Go});
             let edits = s.call(
                 "textDocument/formatting",
@@ -237,7 +245,7 @@ impl Editor {
         if spans.is_some_and(|ranges| !ranges.iter().any(|r| r.start <= at && at <= r.end)) {
             return Ok(reply);
         }
-        let before = body.get(..at).context("无效的脚本光标位置")?;
+        let before = body.get(..at).context(tr("无效的脚本光标位置"))?;
         let trigger = |chars: &[String]| {
             chars
                 .iter()

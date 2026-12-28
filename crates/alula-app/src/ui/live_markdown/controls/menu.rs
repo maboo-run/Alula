@@ -2,6 +2,8 @@ use super::super::transform::{FORMATS, IMAGE_KEY};
 use super::formatting::FormatText;
 use super::insert::Insert;
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::RopeExt;
 use gpui_component::menu::PopupMenu;
 
@@ -84,9 +86,19 @@ impl Menu {
         use IconName::*;
         let single = s.anchor == s.head || can_split;
         let title = if single {
-            format!("第 {} 行 · 第 {} 列", s.anchor.row + 1, s.anchor.col + 1)
+            tf!(
+                "第 {} 行 · 第 {} 列",
+                "Row {} · Column {}",
+                s.anchor.row + 1,
+                s.anchor.col + 1
+            )
         } else {
-            format!("已选 {} 行 × {} 列", s.rows().len(), s.cols().len())
+            tf!(
+                "已选 {} 行 × {} 列",
+                "Selection: {} × {}",
+                s.rows().len(),
+                s.cols().len()
+            )
         };
         let edit = |id, title, icon, op| self.item(id, title, icon, Command::Edit(op));
         m.min_w(px(206.))
@@ -95,120 +107,135 @@ impl Menu {
             .label(title)
             .item(self.item(
                 "table-select-row",
-                "选中整行",
+                tr("选中整行"),
                 PanelBottom,
                 Command::SelectRow,
             ))
             .item(self.item(
                 "table-select-col",
-                "选中整列",
+                tr("选中整列"),
                 PanelLeft,
                 Command::SelectColumn,
             ))
             .item(
-                self.item("table-merge", "合并单元格", Frame, Command::Merge)
+                self.item("table-merge", tr("合并单元格"), Frame, Command::Merge)
                     .disabled(single),
             )
             .when(can_split, |menu| {
-                menu.item(self.item("table-split", "拆分单元格", PanelLeft, Command::Split))
+                menu.item(self.item("table-split", tr("拆分单元格"), PanelLeft, Command::Split))
             })
             .separator()
             .item(edit(
                 "table-row-before",
-                "在上方插入行",
+                tr("在上方插入行"),
                 ArrowUp,
                 Edit::AddRow(false),
             ))
             .item(edit(
                 "table-row-after",
-                "在下方插入行",
+                tr("在下方插入行"),
                 ArrowDown,
                 Edit::AddRow(true),
             ))
             .item(edit(
                 "table-col-before",
-                "在左侧插入列",
+                tr("在左侧插入列"),
                 ArrowLeft,
                 Edit::AddColumn(false),
             ))
             .item(edit(
                 "table-col-after",
-                "在右侧插入列",
+                tr("在右侧插入列"),
                 ArrowRight,
                 Edit::AddColumn(true),
             ))
             .separator()
             .item(edit(
                 "table-cell-left",
-                "单元格左对齐",
+                tr("单元格左对齐"),
                 PanelLeft,
                 Edit::AlignCells(":---"),
             ))
             .item(edit(
                 "table-cell-center",
-                "单元格居中",
+                tr("单元格居中"),
                 Frame,
                 Edit::AlignCells(":---:"),
             ))
             .item(edit(
                 "table-cell-right",
-                "单元格右对齐",
+                tr("单元格右对齐"),
                 PanelRight,
                 Edit::AlignCells("---:"),
             ))
             .separator()
             .item(edit(
                 "table-align-left",
-                "列左对齐",
+                tr("列左对齐"),
                 PanelLeft,
                 Edit::Align(":---"),
             ))
             .item(edit(
                 "table-align-center",
-                "列居中",
+                tr("列居中"),
                 Frame,
                 Edit::Align(":---:"),
             ))
             .item(edit(
                 "table-align-right",
-                "列右对齐",
+                tr("列右对齐"),
                 PanelRight,
                 Edit::Align("---:"),
             ))
             .separator()
             .item(
-                edit("table-row-delete", "删除选中行", Minus, Edit::RemoveRows)
-                    .disabled(s.rows().len() == s.grid.rows),
+                edit(
+                    "table-row-delete",
+                    tr("删除选中行"),
+                    Minus,
+                    Edit::RemoveRows,
+                )
+                .disabled(s.rows().len() == s.grid.rows),
             )
             .item(
-                edit("table-col-delete", "删除选中列", Minus, Edit::RemoveColumns)
-                    .disabled(s.cols().len() == s.grid.cols),
+                edit(
+                    "table-col-delete",
+                    tr("删除选中列"),
+                    Minus,
+                    Edit::RemoveColumns,
+                )
+                .disabled(s.cols().len() == s.grid.cols),
             )
             .item(self.item(
                 "table-delete",
-                "删除整个表格…",
+                tr("删除整个表格…"),
                 Delete,
                 Command::RequestDeleteTable,
             ))
             .separator()
-            .item(self.item("block-copy", "复制一份", Copy, Command::Duplicate))
-            .item(self.item("block-new", "下方新建段落", Plus, Command::Paragraph))
+            .item(self.item("block-copy", tr("复制一份"), Copy, Command::Duplicate))
+            .item(self.item("block-new", tr("下方新建段落"), Plus, Command::Paragraph))
     }
 
     fn formatting(&self, mut m: PopupMenu) -> PopupMenu {
         use IconName::*;
         for &(name, _, format) in formatting::COMMANDS {
             let (label, icon) = match format {
-                FormatText::Code => ("行内代码", SquareTerminal),
+                FormatText::Code => (tr("行内代码"), SquareTerminal),
                 FormatText::Link => (name, ExternalLink),
                 FormatText::Emphasis("~~") => (name, Minus),
                 _ => (name, ALargeSmall),
             };
-            m = m.item(self.item(label, label, icon, Command::Insert(Insert::Inline(format))));
+            m = m.item(self.item(
+                label,
+                tr(label),
+                icon,
+                Command::Insert(Insert::Inline(format)),
+            ));
         }
         m.item(self.item(
-            "高亮",
-            "高亮",
+            tr("高亮"),
+            tr("高亮"),
             Palette,
             Command::Insert(Insert::Inline(FormatText::HIGHLIGHT)),
         ))
@@ -216,77 +243,94 @@ impl Menu {
 
     fn paragraph(&self, m: PopupMenu, w: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
         let menu = self.clone();
-        m.item(self.item("block-copy", "复制一份", IconName::Copy, Command::Duplicate))
-            .submenu_with_icon(
-                Some(IconName::Replace.into()),
-                "转换为",
-                w,
-                cx,
-                move |mut m, _, _| {
-                    use IconName::*;
-                    let insert = |name, icon: IconName, kind| {
-                        menu.item(name, name, icon, Command::Insert(kind))
+        m.item(self.item(
+            "block-copy",
+            tr("复制一份"),
+            IconName::Copy,
+            Command::Duplicate,
+        ))
+        .submenu_with_icon(
+            Some(IconName::Replace.into()),
+            tr("转换为"),
+            w,
+            cx,
+            move |mut m, _, _| {
+                use IconName::*;
+                let insert =
+                    |name, icon: IconName, kind| menu.item(name, name, icon, Command::Insert(kind));
+                for &(name, _, kind) in FORMATS {
+                    let icon: gpui_component::Icon = match kind {
+                        Format::Text | Format::Heading(_) => IconName::ALargeSmall.into(),
+                        Format::Quote => IconName::PanelLeft.into(),
+                        Format::Tasks => IconName::Check.into(),
+                        Format::Ordered | Format::Bullets => IconName::SortAscending.into(),
+                        Format::Fence("", _) => IconName::SquareTerminal.into(),
+                        Format::Fence(..) => IconName::ChartPie.into(),
+                        Format::Table => {
+                            gpui_component::Icon::default().path("icons/alula-table.svg")
+                        }
                     };
-                    for &(name, _, kind) in FORMATS {
-                        let icon: gpui_component::Icon = match kind {
-                            Format::Text | Format::Heading(_) => IconName::ALargeSmall.into(),
-                            Format::Quote => IconName::PanelLeft.into(),
-                            Format::Tasks => IconName::Check.into(),
-                            Format::Ordered | Format::Bullets => IconName::SortAscending.into(),
-                            Format::Fence("", _) => IconName::SquareTerminal.into(),
-                            Format::Fence(..) => IconName::ChartPie.into(),
-                            Format::Table => {
-                                gpui_component::Icon::default().path("icons/alula-table.svg")
-                            }
-                        };
-                        m = m.item(menu.item(name, name, icon, Command::Convert(kind)));
-                        if matches!(kind, Format::Table) {
-                            // Unlike a text transform, this opens a picker at the selection.
-                            m = m.item(menu.item(
-                                "block-image",
-                                "图片…",
-                                gpui_component::Icon::default().path("icons/alula-image.svg"),
-                                Command::Image,
-                            ));
-                        }
-                        if matches!(kind, Format::Quote) {
-                            m = m
-                                .separator()
-                                .item(insert(
-                                    "高亮",
-                                    Palette,
-                                    Insert::Inline(FormatText::HIGHLIGHT),
-                                ))
-                                .item(insert("上标", ArrowUp, Insert::Inline(FormatText::SUP)))
-                                .item(insert("下标", ArrowDown, Insert::Inline(FormatText::SUB)))
-                                .item(insert("折叠区", ChevronRight, Insert::Details))
-                                .separator();
-                        }
+                    m = m.item(menu.item(name, tr(name), icon, Command::Convert(kind)));
+                    if matches!(kind, Format::Table) {
+                        // Unlike a text transform, this opens a picker at the selection.
+                        m = m.item(menu.item(
+                            "block-image",
+                            tr("图片…"),
+                            gpui_component::Icon::default().path("icons/alula-image.svg"),
+                            Command::Image,
+                        ));
                     }
-                    m.separator()
-                        .item(insert("Wiki 链接", File, Insert::Inline(FormatText::WIKI)))
-                        .item(insert("引用式链接", ExternalLink, Insert::Reference))
-                        .item(insert("脚注", Asterisk, Insert::Footnote))
-                        .item(insert("强制换行", ArrowDown, Insert::Break))
-                        .item(insert("目录", Menu, Insert::Contents))
-                        .item(insert("定义列表", BookOpen, Insert::Definition))
-                        .min_w(px(if cfg!(target_os = "macos") {
-                            226.
-                        } else {
-                            292.
-                        }))
-                        .max_h(px(900.))
-                        .scrollable(true)
-                },
-            )
-            .item(self.item(
-                "block-new",
-                "下方新建段落",
-                IconName::Plus,
-                Command::Paragraph,
-            ))
-            .separator()
-            .item(self.item("block-delete", "删除块", IconName::Delete, Command::Delete))
+                    if matches!(kind, Format::Quote) {
+                        m = m
+                            .separator()
+                            .item(insert(
+                                tr("高亮"),
+                                Palette,
+                                Insert::Inline(FormatText::HIGHLIGHT),
+                            ))
+                            .item(insert(tr("上标"), ArrowUp, Insert::Inline(FormatText::SUP)))
+                            .item(insert(
+                                tr("下标"),
+                                ArrowDown,
+                                Insert::Inline(FormatText::SUB),
+                            ))
+                            .item(insert(tr("折叠区"), ChevronRight, Insert::Details))
+                            .separator();
+                    }
+                }
+                m.separator()
+                    .item(insert(
+                        tr("Wiki 链接"),
+                        File,
+                        Insert::Inline(FormatText::WIKI),
+                    ))
+                    .item(insert(tr("引用式链接"), ExternalLink, Insert::Reference))
+                    .item(insert(tr("脚注"), Asterisk, Insert::Footnote))
+                    .item(insert(tr("强制换行"), ArrowDown, Insert::Break))
+                    .item(insert(tr("目录"), Menu, Insert::Contents))
+                    .item(insert(tr("定义列表"), BookOpen, Insert::Definition))
+                    .min_w(px(if cfg!(target_os = "macos") {
+                        226.
+                    } else {
+                        292.
+                    }))
+                    .max_h(px(900.))
+                    .scrollable(true)
+            },
+        )
+        .item(self.item(
+            "block-new",
+            tr("下方新建段落"),
+            IconName::Plus,
+            Command::Paragraph,
+        ))
+        .separator()
+        .item(self.item(
+            "block-delete",
+            tr("删除块"),
+            IconName::Delete,
+            Command::Delete,
+        ))
     }
 }
 
@@ -400,10 +444,10 @@ impl Workspace {
                 m = m.separator();
             }
             m = m
-                .item(clipboard("md-cut", "剪切", Box::new(Cut)).disabled(!selected))
-                .item(clipboard("md-copy", "复制", Box::new(Copy)).disabled(!selected))
-                .item(clipboard("md-paste", "粘贴", Box::new(Paste)))
-                .item(clipboard("md-select-all", "全选", Box::new(SelectAll)));
+                .item(clipboard("md-cut", tr("剪切"), Box::new(Cut)).disabled(!selected))
+                .item(clipboard("md-copy", tr("复制"), Box::new(Copy)).disabled(!selected))
+                .item(clipboard("md-paste", tr("粘贴"), Box::new(Paste)))
+                .item(clipboard("md-select-all", tr("全选"), Box::new(SelectAll)));
             if grid.is_some() {
                 m
             } else if selected {
@@ -444,9 +488,9 @@ impl Workspace {
                         .text_color(cx.theme().primary)
                         .bg(cx.theme().primary.opacity(0.10))
                         .icon(gpui_component::Icon::default().path("icons/alula-table.svg"))
-                        .tooltip("表格操作 · Tab 下一格 · Shift+Tab 上一格")
+                        .tooltip(tr("表格操作 · Tab 下一格 · Shift+Tab 上一格"))
                 },
-                |b| b.label("¶").tooltip("段落操作"),
+                |b| b.label("¶").tooltip(tr("段落操作")),
             )
             .dropdown_menu_with_anchor(Corner::TopLeft, move |m, w, cx| {
                 let m = m
@@ -482,7 +526,7 @@ impl Workspace {
                                 .debug_selector(|| "table-cancel".into())
                                 .small()
                                 .ghost()
-                                .label("取消")
+                                .label(tr("取消"))
                                 .on_click(cx.listener(|s, _, w, cx| {
                                     s.tools.controls.cancel_table_action();
                                     s.tools
@@ -498,7 +542,7 @@ impl Workspace {
                                 .debug_selector(|| "table-confirm-delete".into())
                                 .small()
                                 .danger()
-                                .label("删除表格")
+                                .label(tr("删除表格"))
                                 .on_click(cx.listener(|s, _, w, cx| {
                                     s.run_block(Command::DeleteTable, w, cx);
                                 })),
