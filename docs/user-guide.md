@@ -160,7 +160,7 @@ Apache Thrift 文件（`.thrift`，兼容 `.thift`）支持语法高亮、折叠
 
 ## 本地数据与联网
 
-macOS 配置保存在 `~/Library/Application Support/Alula/`。旧版 GitWing 用户首次使用时，Alula 会尝试复制设置和语言配置。报告问题时请先检查日志或截图中的路径、代码和作者信息。
+macOS 配置保存在 `~/Library/Application Support/Alula/`。报告问题时请先检查日志或截图中的路径、代码和作者信息。
 
 自动检查更新默认关闭。手动检查或开启自动检查后，Alula 会访问 [GitHub Releases](https://github.com/maboo-run/Alula/releases/latest)，不发送项目路径或源码。只有点击「下载更新」并选择保存位置后才会下载安装包。应用会根据当前平台选择 macOS Apple Silicon 的 DMG、Windows x64 的 ZIP 或 Linux x86_64 的 tar.gz，校验 SHA-256 后保存，不覆盖同名文件。点「显示文件」找到安装包，保存工作后自行安装。其他平台可通过「发布说明」查看可用下载。
 
