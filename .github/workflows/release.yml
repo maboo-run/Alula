@@ -1,0 +1,79 @@
+name: Release macOS DMG
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Check tag, Cargo version and app version
+        run: |
+          test "$(uname -m)" = arm64
+          version=$(plutil -extract CFBundleShortVersionString raw resources/Info.plist)
+          test "$GITHUB_REF_NAME" = "v$version"
+          test "$version" = "$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+      - name: Prepare build tools
+        run: |
+          rustc --version
+          python3 -m pip install --only-binary=:all: --require-hashes -r scripts/dmg-requirements.txt --target build/dmg-tools
+      - name: Build, mount and test the installer
+        run: bash scripts/build-dmg.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64
+          path: build/releases/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-arm64
+      - name: Verify checksum and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cd "$version"
+          dmg="Alula-$version-macOS-arm64.dmg"
+          test -s "$dmg"
+          sha256sum --check --strict "$dmg.sha256"
+          cat > notes.md <<EOF_NOTES
+          ## Alula $version · macOS
+
+          **[下载 DMG · Download for Apple Silicon](https://github.com/$GH_REPO/releases/download/$GITHUB_REF_NAME/$dmg)**
+
+          适用于搭载 Apple 芯片的 Mac，需 macOS 13 或更高版本。打开 DMG，将 Alula 拖入「应用程序」文件夹。
+
+          这是一款面向代码阅读与 Git 审阅的轻量编辑器，支持从差异追踪调用、保护本地草稿、跨仓库搜索和 Markdown 实时排版。[使用手册](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/docs/user-guide.md)
+
+          此版本采用 ad-hoc 签名，未经 Apple 公证。首次打开时 macOS 可能会阻止启动。
+
+          **Apple Silicon · macOS 13 or later.** Open the DMG and drag Alula into Applications. This build is ad hoc signed and has not been notarized by Apple. macOS may block the first launch.
+
+          SHA-256 · \`$(sha256sum "$dmg" | cut -d' ' -f1)\`
+          EOF_NOTES
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Alula $version" \
+            --notes-file notes.md "$dmg" "$dmg.sha256"

@@ -82,6 +82,18 @@ bash scripts/build-macos.sh release
 ALULA_KEEP_PREVIOUS_PACKAGES=1 bash scripts/build-dmg.sh
 ```
 
+## 自动发布 macOS 版本
+
+[发布工作流](../.github/workflows/release.yml)在推送 `vX.Y.Z` 格式的标签时运行。发布前同步更新 `Cargo.toml`、`Cargo.lock` 和 `resources/Info.plist` 中的版本号。将改动合入主分支后，确认当前提交就是要发布的版本，再执行以下命令。
+
+```sh
+version=$(plutil -extract CFBundleShortVersionString raw resources/Info.plist)
+git tag -a "v$version" -m "Alula $version"
+git push origin "v$version"
+```
+
+工作流在 Apple Silicon 上核对版本、构建、挂载并测试 DMG。通过后，独立的发布任务会复核 SHA-256，再把 DMG 和校验文件附到 GitHub Release。默认使用仓库自带的 `GITHUB_TOKEN`。安装包采用 ad-hoc 签名，未经 Apple 公证。
+
 ## 反馈与贡献
 
 请提供可复现步骤、预期行为、实际结果和最小示例。提交前检查差异，移除本机路径、凭据、真实仓库地址和业务源码。优先用合成样本复现问题，日志和截图也请先脱敏。
