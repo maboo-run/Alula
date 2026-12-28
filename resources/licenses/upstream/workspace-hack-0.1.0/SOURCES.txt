@@ -1,0 +1,2 @@
+LICENSE-APACHE: https://raw.githubusercontent.com/facebookincubator/cargo-guppy/0.1.0/LICENSE-APACHE
+LICENSE-MIT: https://raw.githubusercontent.com/facebookincubator/cargo-guppy/0.1.0/LICENSE-MIT

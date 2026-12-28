@@ -1,0 +1,33 @@
+# Local product website
+/website/
+
+# Build output and caches
+/target/
+/build/
+__MACOSX/
+__pycache__/
+.venv/
+*.py[cod]
+*.log
+*.dSYM/
+
+# Local settings and editor state
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+.env
+.env.*
+!.env.example
+.direnv/
+.cargo/credentials
+.cargo/credentials.toml
+
+# Signing material and private keys
+*.p12
+*.pfx
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile

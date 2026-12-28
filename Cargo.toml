@@ -1,0 +1,56 @@
+[workspace]
+members = ["crates/alula-core", "crates/alula-code", "crates/alula-platform", "crates/alula-app", "crates/alula-view"]
+resolver = "2"
+
+[workspace.package]
+version = "0.4.6"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png","jpeg","gif","webp","bmp","ico","tiff"] }
+markdown = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tree-sitter-md = "0.5.1"
+
+# Keep line information in the workspace without duplicating dependency debug
+# symbols in every development and test executable.
+[profile.dev]
+debug = 1
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.release]
+opt-level = 2
+debug = 0
+strip = "debuginfo"
+lto = "fat"
+codegen-units = 1
+
+# Keep optimized parsers, image codecs and the text engine on the speed profile.
+[profile.release.package.alula-app]
+opt-level = "s"
+
+# Git operations are dominated by subprocess I/O. Keep the worktree and
+# repository command layer compact in the signed application.
+[profile.release.package.alula-core]
+opt-level = "s"
+
+# Prefer smaller code for platform integration, theme font imports and
+# the fallback diagram renderer.
+[profile.release.package.alula-platform]
+opt-level = "s"
+
+[profile.release.package.woff2-patched]
+opt-level = "s"
+
+[profile.release.package.mermaid-rs-renderer]
+opt-level = "s"
+
+# Keep the editor widgets and completion menu on the application's size profile.
+[profile.release.package.gpui-component]
+opt-level = "s"

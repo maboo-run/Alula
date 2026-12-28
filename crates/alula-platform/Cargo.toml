@@ -1,0 +1,48 @@
+[package]
+name = "alula-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Git and indexing only need the filesystem and process backends.
+[features]
+default = ["desktop"]
+desktop = [
+    "dep:alacritty_terminal", "dep:cc", "dep:directories", "dep:image",
+    "dep:objc2", "dep:objc2-app-kit", "dep:portable-pty", "dep:raw-window-handle",
+    "dep:serde", "dep:serde_json", "dep:tempfile",
+    "windows-sys/Win32_UI_Shell", "windows-sys/Win32_UI_WindowsAndMessaging",
+]
+
+[dependencies]
+anyhow.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+directories = { version = "6", optional = true }
+portable-pty = { version = "0.9", optional = true }
+alacritty_terminal = { version = "0.26", default-features = false, optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1.1", features = ["fs", "event"] }
+tempfile = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# Windows also uses a temporary file for checked replacements without a UI.
+tempfile.workspace = true
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects", "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility"], optional = true }

@@ -1,0 +1,1 @@
+LICENSE: https://raw.githubusercontent.com/longbridge/rust-i18n/main/LICENSE

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1080" height="450" viewBox="0 0 1080 450" role="img" aria-labelledby="title desc">
+  <title id="title">从 Git 差异查看函数定义</title>
+  <desc id="desc">worker.go 的工作区改动把 Push 换成了 PushWithRetry。浮窗显示函数签名和定义所在的文件与行号。</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#d3edff"/>
+      <stop offset=".55" stop-color="#b9d7ff"/>
+      <stop offset="1" stop-color="#dadcff"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-35%" width="140%" height="185%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <style>
+      text { font: 16px "PingFang SC", "Hiragino Sans GB", sans-serif; fill: #36445e }
+      .code, .code text { font: 18px Menlo, Consolas, monospace; fill: #273451 }
+      .code .ln { fill: #95a1b4; font-size: 16px }
+      .kw { fill: #8b3fc6 }
+      .fn { fill: #155ec0 }
+      .type { fill: #007d7c }
+      .num { fill: #b74d09 }
+      .label { font-weight: bold }
+    </style>
+    <g id="context" class="code">
+      <text class="ln" x="22" y="0">38</text>
+      <text class="ln" x="22" y="32">39</text>
+      <text class="ln" x="22" y="64">40</text>
+      <text class="ln" x="22" y="96">41</text>
+      <text class="ln" x="22" y="128">42</text>
+      <text class="ln" x="22" y="160">43</text>
+      <text x="66" y="0"><tspan class="kw">func</tspan> <tspan class="fn">submit</tspan>(q *<tspan class="type">Queue</tspan>, job <tspan class="type">Job</tspan>) <tspan class="type">error</tspan> {</text>
+      <text x="90" y="32"><tspan class="kw">if</tspan> job.ID == <tspan class="type">""</tspan> {</text>
+      <text x="114" y="64"><tspan class="kw">return</tspan> ErrMissingID</text>
+      <text x="90" y="96">}</text>
+      <text x="66" y="160">}</text>
+    </g>
+  </defs>
+
+  <rect width="1080" height="450" rx="21" fill="url(#sky)"/>
+  <g transform="translate(30 26)">
+    <rect y="11" width="1020" height="398" rx="17" fill="#4467a2" opacity=".25" filter="url(#shadow)"/>
+    <rect width="1020" height="398" rx="17" fill="#fff"/>
+    <circle cx="27" cy="26" r="6.5" fill="#ff615b"/>
+    <circle cx="49" cy="26" r="6.5" fill="#ffbd44"/>
+    <circle cx="71" cy="26" r="6.5" fill="#30c649"/>
+    <g fill="none" stroke="#8391aa" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M115 19l-7 7 7 7m-7-7h15m23-7 7 7-7 7m7-7h-15"/>
+      <path d="M906 20v12m0-5q12 0 12-7"/>
+      <circle cx="906" cy="18" r="2.5"/><circle cx="906" cy="34" r="2.5"/><circle cx="918" cy="18" r="2.5"/>
+    </g>
+    <text x="510" y="32" text-anchor="middle" class="label">worker.go</text>
+    <text x="933" y="32">main</text>
+    <path d="M982 24l5 5 5-5" fill="none" stroke="#66748c" stroke-width="2"/>
+    <rect y="52" width="1020" height="44" fill="#f5f7fb"/>
+    <path d="M0 52h1020M0 96h1020M0 352h1020" stroke="#e0e6f0"/>
+    <text x="22" y="80" class="label">HEAD</text>
+    <text x="532" y="80" class="label">工作区</text>
+    <text x="484" y="80" text-anchor="end" style="fill:#bc4557">−1</text>
+    <text x="994" y="80" text-anchor="end" style="fill:#0c855c">+1</text>
+    <rect y="236" width="510" height="32" fill="#ffebee"/>
+    <rect y="236" width="4" height="32" fill="#f4717b"/>
+    <rect x="185" y="239" width="49" height="26" rx="4" fill="#ffcbd2"/>
+    <rect x="510" y="236" width="510" height="32" fill="#e2f9ed"/>
+    <rect x="510" y="236" width="4" height="32" fill="#2bb886"/>
+    <rect x="695" y="239" width="147" height="26" rx="4" fill="#b4f0d1"/>
+    <rect x="882" y="239" width="32" height="26" rx="4" fill="#b4f0d1"/>
+    <path d="M510 52v300" stroke="#dce3ed"/>
+    <use xlink:href="#context" y="130"/>
+    <use xlink:href="#context" x="510" y="130"/>
+    <g class="code">
+      <text x="90" y="258"><tspan class="kw">return</tspan> q.<tspan class="fn">Push</tspan>(job)</text>
+      <text x="600" y="258"><tspan class="kw">return</tspan> q.<tspan class="fn">PushWithRetry</tspan>(job, <tspan class="num">3</tspan>)</text>
+    </g>
+    <path d="M698 261h140" stroke="#155ec0" stroke-width="1.5"/>
+    <g transform="translate(576 274)">
+      <rect y="5" width="418" height="64" rx="10" fill="#334d7e" opacity=".16" filter="url(#shadow)"/>
+      <rect width="418" height="64" rx="10" fill="#fff" stroke="#bccce3"/>
+      <text x="15" y="25" style="font: 15px Menlo, Consolas, monospace"><tspan class="kw">func</tspan> (*<tspan class="type">Queue</tspan>) <tspan class="fn">PushWithRetry</tspan>(<tspan class="type">Job</tspan>, <tspan class="type">int</tspan>) <tspan class="type">error</tspan></text>
+      <text x="15" y="49" style="fill:#647591;font-size:14px">queue.go:42</text>
+    </g>
+    <path d="M790 254l1 26 7-7 6 12 5-3-6-11 10-1z" fill="#1a273e" stroke="white" stroke-width="1.7" stroke-linejoin="round"/>
+    <text x="22" y="381" style="fill:#69788e">worker.go　 /　 1 处改动</text>
+    <text x="995" y="381" text-anchor="end" style="fill:#69788e">Go　 UTF-8　 LF</text>
+  </g>
+</svg>

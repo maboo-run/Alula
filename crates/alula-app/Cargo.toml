@@ -1,0 +1,48 @@
+[package]
+name = "alula-app"
+default-run = "alula-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+markdown.workspace = true
+mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+mathra = { version = "1.12", default-features = false }
+resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
+regex = "1"
+percent-encoding = "2.3"
+ignore = "0.4"
+reqwest = { package = "zed-reqwest", version = "0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots", "macos-system-configuration"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
+base64 = "0.22"
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+roxmltree = "0.20"
+svgtypes = "0.15.3"
+tree-sitter = "0.25"
+tree-sitter-css = "0.25"
+tree-sitter-md.workspace = true
+tempfile.workspace = true
+ttf-parser = "0.25"
+sha2 = "0.10"
+flate2 = "1"
+woff2-patched = "0.4"
+unicode-segmentation = "1"
+unicode-width = "0.2"
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+gpui-component = "=0.5.1"
+gpui-component-assets = "=0.5.1"
+alula-view = { path = "../alula-view" }
+alula-core = { path = "../alula-core" }
+alula-code = { path = "../alula-code" }
+alula-platform = { path = "../alula-platform" }
+
+[dev-dependencies]
+http = "1"
+libc = "0.2"
+gpui = { version = "=0.2.2", features = ["test-support"] }

@@ -1,0 +1,2 @@
+LICENSE-MIT: https://raw.githubusercontent.com/bearcove/arborium/45fae8adc0d4e62a42d68eda0454f606b3fff6aa/LICENSE-MIT
+LICENSE-THRIFT: https://raw.githubusercontent.com/tree-sitter-grammars/tree-sitter-thrift/68fd0d80943a828d9e6f49c58a74be1e9ca142cf/LICENSE

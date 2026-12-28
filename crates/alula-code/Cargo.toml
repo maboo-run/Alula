@@ -1,0 +1,42 @@
+[package]
+name = "alula-code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+alula-platform = { path = "../alula-platform", default-features = false }
+tempfile.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url="2"
+shell-words="1"
+alula-core = { path = "../alula-core" }
+
+globset = "0.4"
+emojis = "0.8"
+regex = "1"
+sha2 = "0.10"
+similar = "2.7"
+markdown.workspace = true
+rusqlite = { version = "0.37", features = ["bundled"] }
+tree-sitter = "0.25"
+tree-sitter-javascript = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-rust = "0.24"
+tree-sitter-go = "0.25"
+tree-sitter-python = "0.25"
+tree-sitter-java = "0.23"
+tree-sitter-json = "0.24"
+tree-sitter-md.workspace = true
+tree-sitter-xml = "0.7"
+tree-sitter-yaml = "0.7"
+tree-sitter-toml-ng = "0.7"
+tree-sitter-bash = "0.25"
+tree-sitter-html = "0.23"
+tree-sitter-css = "0.25"
+roxmltree = "0.20"
+tree-sitter-c = "0.24"
+tree-sitter-php = "0.24"
+arborium-thrift = "2.18.2"

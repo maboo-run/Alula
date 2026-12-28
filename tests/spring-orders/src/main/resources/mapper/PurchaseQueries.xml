@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+                        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="demo.store.OrderMapper">
+  <resultMap id="orderRow" type="demo.model.Order">
+    <id column="id" property="id"/>
+    <result column="buyer_id" property="buyerId"/>
+    <result column="cents" property="cents"/>
+    <result column="state" property="state"/>
+  </resultMap>
+
+  <sql id="columns">id, buyer_id, cents, state</sql>
+
+  <select id="findById" resultMap="orderRow">
+    SELECT <include refid="columns"/>
+    FROM purchases WHERE id = #{id}
+  </select>
+
+  <select id="recent" resultMap="orderRow">
+    SELECT <include refid="columns"/> FROM purchases
+    <where>
+      <if test="buyer != null">buyer_id = #{buyer}</if>
+    </where>
+    ORDER BY id DESC LIMIT #{limit}
+  </select>
+
+  <update id="markPaid">
+    UPDATE purchases SET state = 'PAID'
+    WHERE id = #{id} AND state = 'NEW'
+  </update>
+</mapper>

@@ -1,0 +1,3998 @@
+--- a/src/input/input.rs
++++ b/src/input/input.rs
+@@ -17,10 +17,117 @@
+ 
+ use super::InputState;
+ 
++/// One source line can occupy zero or more visual rows. Each row
++/// contains disjoint UTF-8 spans, with a caret stop at either endpoint.
++#[derive(Clone, Debug, Default)]
++pub struct LineProjection(
++    pub std::sync::Arc<[Vec<std::ops::Range<usize>>]>,
++    // Cumulative extra height through each visual row. Empty for plain text.
++    std::sync::Arc<[gpui::Pixels]>,
++    bool, // Center text beside tall inline objects.
++);
++
++impl LineProjection {
++    pub fn new(rows: std::sync::Arc<[Vec<std::ops::Range<usize>>]>) -> Self {
++        Self(rows, Default::default(), false)
++    }
++
++    /// Images on the same visual row share its maximum height. Different
++    /// rows contribute independently, including empty rows after a break.
++    pub fn reserve(&mut self, row: usize, height: gpui::Pixels, line_height: gpui::Pixels) {
++        if height <= line_height || row >= self.0.len() { return; }
++        if self.1.is_empty() {
++            self.1 = vec![px(0.); self.0.len()].into();
++        }
++        let delta = height - self.row_height(row, line_height);
++        if delta > px(0.) {
++            for y in &mut std::sync::Arc::make_mut(&mut self.1)[row..] {
++                *y += delta;
++            }
++        }
++    }
++
++    pub(super) fn extra_height(&self) -> gpui::Pixels {
++        self.1.last().copied().unwrap_or_default()
++    }
++
++    pub fn top(&self, row: usize, line_height: gpui::Pixels) -> gpui::Pixels {
++        row * line_height + self.1.get(row.wrapping_sub(1)).copied().unwrap_or_default()
++    }
++
++    pub fn row_height(&self, row: usize, line_height: gpui::Pixels) -> gpui::Pixels {
++        self.top(row + 1, line_height) - self.top(row, line_height)
++    }
++
++    /// Keep the baseline, caret and selection together when a tall formula
++    /// adds leading. Ordinary image and disclosure projections stay top-aligned.
++    pub fn center_text(&mut self) {
++        self.2 = true;
++    }
++
++    pub fn text_top(&self, row: usize, line_height: gpui::Pixels) -> gpui::Pixels {
++        let extra = if self.2 { (self.row_height(row, line_height) - line_height) * 0.5 } else { px(0.) };
++        self.top(row, line_height) + extra
++    }
++
++    pub(super) fn visual_row(&self, y: gpui::Pixels, line_height: gpui::Pixels) -> usize {
++        let last = self.0.len().saturating_sub(1);
++        let mut i = ((y / line_height) as usize).min(last);
++        while i > 0 && y < self.top(i, line_height) { i -= 1; }
++        i
++    }
++
++    pub fn row(&self, offset: usize) -> usize {
++        // At a soft break the same byte ends one span and starts the next.
++        self.0.iter().rposition(|v| v.iter().any(|r| r.start <= offset && offset <= r.end)).unwrap_or(0)
++    }
++}
++
++pub(super) type ProjectLine = Box<dyn Fn(std::ops::Range<usize>, &ropey::Rope, gpui::Pixels, gpui::Pixels, &Window) -> Option<LineProjection>>;
++pub(super) type LineHitTest = Box<dyn Fn(usize, usize, usize, gpui::Pixels, gpui::Pixels) -> usize>;
++pub(super) type LineBackground = std::rc::Rc<dyn Fn(usize, usize, gpui::Bounds<gpui::Pixels>, &[gpui::ShapedLine], Option<&LineProjection>, &mut Window, &mut App)>;
++/// One shaped line, or one per projected row with original source byte indices.
++pub type RenderedLines = smallvec::SmallVec<[gpui::ShapedLine; 1]>;
++pub(super) type LineRenderer = Box<dyn Fn(usize, usize, gpui::SharedString, gpui::Pixels, Option<&[gpui::TextRun]>, &Window) -> RenderedLines>;
++
++/// Extra space before logical lines, independent of soft wrapping. The
++/// prefix counts let the viewport find the total above a caret in O(1).
++#[derive(Clone, Default)]
++pub(super) struct LineGaps {
++    counts: std::sync::Arc<[u32]>,
++    unit: gpui::Pixels,
++    pub(super) attachment: Option<LineAttachment>,
++}
++
++#[derive(Clone)]
++pub(super) struct LineAttachment {
++    pub(super) row: usize,
++    pub(super) height: gpui::Pixels,
++    pub(super) measure: std::rc::Rc<dyn Fn(gpui::Pixels) -> gpui::Pixels>,
++    pub(super) paint: std::rc::Rc<dyn Fn(gpui::Bounds<gpui::Pixels>, &mut Window, &mut App)>,
++}
++
++impl LineGaps {
++    pub(super) fn through(&self, row: usize) -> gpui::Pixels {
++        let extra = self.attachment.as_ref().filter(|a| a.row < row).map_or(gpui::px(0.), |a| a.height);
++        extra + self.unit * self.counts.get(row).or_else(|| self.counts.last()).copied().unwrap_or(0) as f32
++    }
++
++    pub(super) fn before(&self, row: usize) -> gpui::Pixels {
++        if row == 0 { gpui::px(0.) } else { self.through(row) - self.through(row - 1) }
++    }
++}
++
+ /// A text input element bind to an [`InputState`].
+ #[derive(IntoElement)]
+ pub struct Input {
+     state: Entity<InputState>,
++    project_line: Option<ProjectLine>,
++    line_gaps: LineGaps,
++    line_hit_test: Option<LineHitTest>,
++    line_background: Option<LineBackground>,
++    code_wrap: Option<bool>,
++    line_renderer: Option<LineRenderer>,
+     style: StyleRefinement,
+     size: Size,
+     prefix: Option<AnyElement>,
+@@ -59,6 +166,12 @@
+     pub fn new(state: &Entity<InputState>) -> Self {
+         Self {
+             state: state.clone(),
++            project_line: None,
++            line_gaps: LineGaps::default(),
++            line_hit_test: None,
++            line_background: None,
++            line_renderer: None,
++            code_wrap: None,
+             size: Size::default(),
+             style: StyleRefinement::default(),
+             prefix: None,
+@@ -75,6 +188,51 @@
+         }
+     }
+ 
++    /// Prefix count of block boundaries through each zero-based logical row.
++    pub fn line_gaps(mut self, counts: std::sync::Arc<[u32]>, unit: gpui::Pixels) -> Self {
++        self.line_gaps.counts = counts;
++        self.line_gaps.unit = unit;
++        self
++    }
++
++    /// Reserve a non-editable visual attachment after all wraps of one logical line.
++    pub fn line_attachment(
++        mut self,
++        row: usize,
++        measure: impl Fn(gpui::Pixels) -> gpui::Pixels + 'static,
++        paint: impl Fn(gpui::Bounds<gpui::Pixels>, &mut Window, &mut App) + 'static,
++    ) -> Self {
++        self.line_gaps.attachment = Some(LineAttachment {
++            row, height: gpui::px(0.),
++            measure: std::rc::Rc::new(measure), paint: std::rc::Rc::new(paint),
++        });
++        self
++    }
++
++    /// Decorate visible visual rows behind selection and text using the same scroll origin.
++    pub fn line_background(mut self, paint: impl Fn(usize, usize, gpui::Bounds<gpui::Pixels>, &[gpui::ShapedLine], Option<&LineProjection>, &mut Window, &mut App) + 'static) -> Self {
++        self.line_background = Some(std::rc::Rc::new(paint));
++        self
++    }
++
++    /// Measure projected rows with the same source, width and text style as the renderer.
++    pub fn project_line(mut self, project: impl Fn(std::ops::Range<usize>, &ropey::Rope, gpui::Pixels, gpui::Pixels, &Window) -> Option<LineProjection> + 'static) -> Self {
++        self.project_line = Some(Box::new(project));
++        self
++    }
++
++    /// Map a padded visual cell to an absolute UTF-8 offset.
++    pub fn line_hit_test(mut self, hit: impl Fn(usize, usize, usize, gpui::Pixels, gpui::Pixels) -> usize + 'static) -> Self {
++        self.line_hit_test = Some(Box::new(hit));
++        self
++    }
++
++    /// Shape a row from its UTF-8 start, caret, source text and available width.
++    pub fn line_renderer(mut self, render: impl Fn(usize, usize, gpui::SharedString, gpui::Pixels, Option<&[gpui::TextRun]>, &Window) -> RenderedLines + 'static) -> Self {
++        self.line_renderer = Some(Box::new(render));
++        self
++    }
++
+     pub fn prefix(mut self, prefix: impl IntoElement) -> Self {
+         self.prefix = Some(prefix.into_any_element());
+         self
+@@ -136,6 +294,12 @@
+     /// Set the tab index for the input, default is 0.
+     pub fn tab_index(mut self, index: isize) -> Self {
+         self.tab_index = index;
++        self
++    }
++
++    /// Explicit wrap policy when switching between normal source and live documents.
++    pub fn code_wrap(mut self, wrap: bool) -> Self {
++        self.code_wrap = Some(wrap);
+         self
+     }
+ 
+@@ -197,6 +361,10 @@
+             .size_full()
+             .children(state.search_panel.clone())
+             .child(div().flex_1().child(input_state.clone()).map(|this| {
++                // Projected documents mount their scrollbar outside the centered column.
++                if state.line_renderer.is_some() {
++                    return this;
++                }
+                 if let Some(last_layout) = state.last_layout.as_ref() {
+                     let left = if last_layout.line_number_width.is_zero() {
+                         px(0.)
+@@ -207,7 +375,8 @@
+ 
+                     let scroll_size = gpui::Size {
+                         width: state.scroll_size.width - left + paddings.right + RIGHT_MARGIN,
+-                        height: state.scroll_size.height,
++                        // Alula: the track covers the padding outside input_bounds.
++                        height: state.scroll_size.height + paddings.top + paddings.bottom,
+                     };
+ 
+                     let scrollbar = if !state.soft_wrap {
+@@ -218,6 +387,7 @@
+ 
+                     this.relative().child(
+                         div()
++                            .debug_selector(|| "input-scrollbar".into())
+                             .absolute()
+                             .top(-paddings.top)
+                             .left(left)
+@@ -242,7 +412,17 @@
+     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+         const LINE_HEIGHT: Rems = Rems(1.25);
+ 
+-        self.state.update(cx, |state, _| {
++        self.state.update(cx, |state, cx| {
++            if let Some(wrap) = self.code_wrap {
++                if wrap != state.soft_wrap { state.set_soft_wrap(wrap, window, cx); }
++            } else if state.line_renderer.is_some() != self.line_renderer.is_some() {
++                state.set_soft_wrap(self.line_renderer.is_some(), window, cx);
++            }
++            state.project_line = self.project_line;
++            state.line_gaps = self.line_gaps;
++            state.line_hit_test = self.line_hit_test;
++            state.line_background = self.line_background;
++            state.line_renderer = self.line_renderer;
+             state.disabled = self.disabled;
+             state.size = self.size;
+         });
+--- a/src/input/state.rs
++++ b/src/input/state.rs
+@@ -228,6 +228,7 @@
+     pub(super) visible_range: Range<usize>,
+     /// The first visible line top position in scroll viewport.
+     pub(super) visible_top: Pixels,
++    pub(super) line_gaps: super::input::LineGaps,
+     /// The range of byte offset of the visible lines.
+     pub(super) visible_range_offset: Range<usize>,
+     /// The last layout lines (Only have visible lines).
+@@ -286,16 +287,28 @@
+     pub(super) last_bounds: Option<Bounds<Pixels>>,
+     pub(super) last_selected_range: Option<Selection>,
+     pub(super) selecting: bool,
++    // A click stays on the hit row. A drag can include its final glyph.
++    wrap_drag_anchor: Option<usize>,
+     pub(super) size: Size,
+     pub(super) disabled: bool,
+     pub(super) masked: bool,
+     pub(super) clean_on_escape: bool,
++    pub(super) line_gaps: super::input::LineGaps,
++    pub(super) project_line: Option<super::input::ProjectLine>,
++    pub(super) line_hit_test: Option<super::input::LineHitTest>,
++    pub(super) line_background: Option<super::input::LineBackground>,
++    pub(super) line_renderer: Option<super::input::LineRenderer>,
+     pub(super) soft_wrap: bool,
+     pub(super) pattern: Option<regex::Regex>,
+     pub(super) validate: Option<Box<dyn Fn(&str, &mut Context<Self>) -> bool + 'static>>,
+     pub(crate) scroll_handle: ScrollHandle,
+     /// The deferred scroll offset to apply on next layout.
+     pub(crate) deferred_scroll_offset: Option<Point<Pixels>>,
++    code_revision: u64,
++    code_tokens: Vec<(Range<usize>, &'static str)>,
++    pub(super) code_line_height: Pixels,
++    pub(super) code_reveal: Option<Option<Pixels>>,
++    pub(super) pending_row: Option<(usize, Pixels)>,
+     /// The size of the scrollable content.
+     pub(crate) scroll_size: gpui::Size<Pixels>,
+ 
+@@ -380,9 +393,15 @@
+             ime_marked_range: None,
+             input_bounds: Bounds::default(),
+             selecting: false,
++            wrap_drag_anchor: None,
+             disabled: false,
+             masked: false,
+             clean_on_escape: false,
++            line_gaps: Default::default(),
++            project_line: None,
++            line_hit_test: None,
++            line_background: None,
++            line_renderer: None,
+             soft_wrap: true,
+             loading: false,
+             pattern: None,
+@@ -395,6 +414,11 @@
+             scroll_handle: ScrollHandle::new(),
+             scroll_size: gpui::size(px(0.), px(0.)),
+             deferred_scroll_offset: None,
++            code_revision: 0,
++            code_tokens: Vec::new(),
++            code_line_height: px(0.),
++            code_reveal: None,
++            pending_row: None,
+             preferred_column: None,
+             placeholder: SharedString::default(),
+             mask_pattern: MaskPattern::default(),
+@@ -507,14 +531,50 @@
+             }
+         }
+         self
++    }
++
++    fn invalidate_code_tokens(&mut self) {
++        self.code_revision = self.code_revision.wrapping_add(1);
++        self.code_tokens.clear();
++    }
++
++    pub fn code_revision(&self) -> u64 {
++        self.code_revision
++    }
++
++    /// Sorted and disjoint byte ranges for one snapshot, independent of theme.
++    pub fn set_code_tokens(
++        &mut self,
++        revision: u64,
++        tokens: Vec<(Range<usize>, &'static str)>,
++        cx: &mut Context<Self>,
++    ) {
++        if revision == self.code_revision && self.code_tokens != tokens {
++            self.code_tokens = tokens;
++            cx.notify();
++        }
+     }
+ 
++    pub fn code_styles(
++        &self,
++        range: &Range<usize>,
++        theme: &crate::highlighter::HighlightTheme,
++    ) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
++        if let InputMode::CodeEditor { highlighter, .. } = &self.mode {
++            if let Some(h) = highlighter.borrow().as_ref() {
++                return h.styles_with_tokens(range, theme, &self.code_tokens);
++            }
++        }
++        Vec::new()
++    }
++
+     /// Set highlighter language for for [`InputMode::CodeEditor`] mode.
+     pub fn set_highlighter(
+         &mut self,
+         new_language: impl Into<SharedString>,
+         cx: &mut Context<Self>,
+     ) {
++        self.invalidate_code_tokens();
+         match &mut self.mode {
+             InputMode::CodeEditor {
+                 language,
+@@ -580,9 +640,11 @@
+         let mut prev_lines_offset = last_layout.visible_range_offset.start;
+         let mut y_offset = last_layout.visible_top;
+         for (line_index, line) in last_layout.lines.iter().enumerate() {
++            y_offset += last_layout.line_gaps.before(last_layout.visible_range.start + line_index);
+             let local_offset = offset.saturating_sub(prev_lines_offset);
+             if let Some(pos) = line.position_for_index(local_offset, line_height) {
+-                let sub_line_index = (pos.y / line_height) as usize;
++                let sub_line_index = line.projection.as_ref().map_or((pos.y / line_height) as usize,
++                    |p| p.visual_row(pos.y, line_height));
+                 let adjusted_pos = point(pos.x + last_layout.line_number_width, pos.y + y_offset);
+                 return (line_index, sub_line_index, Some(adjusted_pos));
+             }
+@@ -591,6 +653,32 @@
+             prev_lines_offset += line.len() + 1;
+         }
+         (0, 0, None)
++    }
++
++    /// Keep a structural insertion separate from typing immediately before it.
++    pub fn start_undo_step(&mut self) {
++        self.history.begin_edit(true);
++    }
++
++    /// Start a new undo stack when the host switches documents.
++    pub fn reset_history(&mut self) {
++        self.history.clear();
++    }
++
++    /// Apply a host command without enabling keyboard input or resetting undo.
++    pub fn apply_document_edit(
++        &mut self,
++        range_utf16: Range<usize>,
++        text: &str,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        let disabled = self.disabled;
++        self.disabled = false;
++        self.start_undo_step();
++        self.replace_text_in_range_silent(Some(range_utf16), text, window, cx);
++        self.start_undo_step();
++        self.disabled = disabled;
+     }
+ 
+     /// Set the text of the input field.
+@@ -602,6 +690,7 @@
+         window: &mut Window,
+         cx: &mut Context<Self>,
+     ) {
++        self.set_code_folds(Vec::new(), cx);
+         self.history.ignore = true;
+         let was_disabled = self.disabled;
+         self.disabled = false;
+@@ -621,6 +710,8 @@
+             self.lsp.reset();
+         }
+ 
++        self.code_reveal = None;
++        self.pending_row = None;
+         // Move scroll to top
+         self.scroll_handle.set_offset(point(px(0.), px(0.)));
+ 
+@@ -719,7 +810,13 @@
+                 .and_then(|b| b.wrap_width)
+                 .unwrap_or(self.input_bounds.size.width);
+ 
+-            self.text_wrapper.set_wrap_width(Some(wrap_width), cx);
++            // The previous unwrapped widget may be wider than the entire
++            // document. Use the actual pane width in code prepaint instead.
++            if !self.mode.is_code_editor()
++                || self.text_wrapper.longest_row.len <= crate::highlighter::MAX_HIGHLIGHT_CHARS
++            {
++                self.text_wrapper.set_wrap_width(Some(wrap_width), cx);
++            }
+ 
+             // Reset scroll to left 0
+             let mut offset = self.scroll_handle.offset();
+@@ -858,7 +955,7 @@
+         cx.notify();
+     }
+ 
+-    pub(super) fn select_to_start(
++    pub fn select_to_start(
+         &mut self,
+         _: &SelectToStart,
+         _: &mut Window,
+@@ -1216,7 +1313,7 @@
+         }
+ 
+         self.selecting = true;
+-        let offset = self.index_for_mouse_position(event.position);
++        let (offset, boundary) = self.mouse_hit(event.position);
+ 
+         if self.handle_click_hover_definition(event, offset, window, cx) {
+             return;
+@@ -1235,8 +1332,9 @@
+         }
+ 
+         if event.modifiers.shift {
+-            self.select_to(offset, cx);
++            self.select_to(boundary, cx);
+         } else {
++            self.wrap_drag_anchor = (offset != boundary).then_some(boundary);
+             self.move_to(offset, None, cx)
+         }
+     }
+@@ -1251,6 +1349,7 @@
+             self.selection_reversed = false;
+         }
+         self.selecting = false;
++        self.wrap_drag_anchor = None;
+         self.selected_word_range = None;
+     }
+ 
+@@ -1336,8 +1435,166 @@
+         offset.x = offset.x.clamp(safe_x_range.start, safe_x_range.end);
+         self.scroll_handle.set_offset(offset);
+         cx.notify();
++    }
++
++    pub fn scroll_top(&self) -> Pixels {
++        -self.scroll_handle.offset().y
++    }
++
++    pub fn vertical_scroll_limit(&self) -> Pixels {
++        (self.scroll_size.height - self.input_bounds.size.height).max(px(0.))
++    }
++
++    /// The outer pane supplies a track with the same height as the text viewport.
++    pub fn vertical_scrollbar(&self) -> Option<crate::scroll::Scrollbar> {
++        (self.vertical_scroll_limit() > px(0.) && self.input_bounds.size.height > px(0.)).then(|| {
++            crate::scroll::Scrollbar::vertical(&self.scroll_handle).scroll_size(self.scroll_size)
++        })
++    }
++
++    /// Vertical geometry for sibling code panes and their fixed gutters.
++    pub fn code_viewport(&self) -> (Pixels, Pixels, Pixels) {
++        let line = self.code_line_height;
++        let top = -self.deferred_scroll_offset.unwrap_or(self.scroll_handle.offset()).y;
++        (top, line, self.input_bounds.size.height)
++    }
++
++    pub fn code_selection(&self) -> Range<usize> {
++        self.selected_range.start..self.selected_range.end
++    }
++
++    pub fn code_folds(&self) -> &[Range<usize>] {
++        &self.text_wrapper.folds
++    }
++
++    pub fn set_code_folds(&mut self, folds: Vec<Range<usize>>, cx: &mut Context<Self>) {
++        if self.code_folds() != folds {
++            self.text_wrapper.set_folds(folds);
++            cx.notify();
++        }
++    }
++
++    /// Per-input generation of the code row index. Zero means the index is
++    /// unused. Scrolling never changes the generation.
++    pub fn code_row_revision(&self) -> u64 {
++        if (self.soft_wrap || !self.code_folds().is_empty()) && self.mode.is_code_editor() && self.line_renderer.is_none() {
++            self.text_wrapper.code_row_revision
++        } else {
++            0
++        }
++    }
++
++    /// Visual row starts for each logical code line and EOF. Empty means 1:1.
++    pub fn code_row_starts(&self) -> &[usize] {
++        if self.code_row_revision() != 0 {
++            self.text_wrapper.code_starts()
++        } else {
++            &[]
++        }
++    }
++
++    pub(super) fn uniform_code_rows(&self) -> bool {
++        self.mode.is_code_editor() && self.line_renderer.is_none() && self.project_line.is_none()
++            && self.line_gaps.through(self.text_wrapper.lines.len()) == px(0.)
++    }
++
++    /// Source bytes shaped for the first visual row, even above the viewport.
++    pub fn first_code_segment(&self, row: usize) -> Option<Range<usize>> {
++        let line = self.text_wrapper.lines.get(row)?;
++        if line.hidden { return None; }
++        let segment = line.wrapped_lines.first()?;
++        let base = self.text.line_start_offset(row);
++        Some(base + segment.start..base + segment.end)
++    }
++
++    pub fn code_scroll(&self) -> Point<Pixels> {
++        let offset = self.scroll_handle.offset();
++        point(-offset.x, -offset.y)
+     }
+ 
++    pub fn sync_code_scroll(&mut self, target: Point<Pixels>, cx: &mut Context<Self>) {
++        self.update_scroll_offset(Some(point(-target.x, -target.y)), cx);
++    }
++
++    /// For unwrapped source jumps only. None means a newly opened document.
++    pub fn reveal_code_cursor(&mut self, previous: Option<Pixels>) {
++        self.code_reveal = Some(previous);
++    }
++
++    /// Visible logical rows and their actual top edges, relative to the text viewport.
++    pub fn visible_code_rows(&self) -> Option<(usize, Vec<Pixels>)> {
++        let layout = self.last_layout.as_ref()?;
++        let mut top = layout.visible_top + self.scroll_handle.offset().y;
++        let mut edges = vec![top];
++        for line in layout.lines.iter() {
++            top += line.size(layout.line_height).height;
++            edges.push(top);
++        }
++        Some((layout.visible_range.start, edges))
++    }
++
++    /// Bound identifier scanning to shaped rows and the horizontal viewport.
++    /// Include enough context to test both identifier boundaries in the source.
++    pub fn visible_code_bytes(&self, row: usize, x: Range<Pixels>, context: usize) -> Option<Range<usize>> {
++        let layout = self.last_layout.as_ref()?;
++        let line = layout.line(row)?;
++        let first = line.wrapped_lines.first()?;
++        let (left, right) = if line.total_rows() == 1 {
++            (first.closest_index_for_x(x.start - layout.line_number_width),
++             first.closest_index_for_x(x.end - layout.line_number_width))
++        } else {
++            let start = line.first_byte();
++            (start, start + line.wrapped_lines.iter().map(|s| s.len).sum::<usize>())
++        };
++        let base = self.text.line_start_offset(row);
++        let from = base + left.saturating_sub(context);
++        let end = base + (right + context).min(self.text.line_len(row));
++        Some(self.text.clip_offset(from, Bias::Left)..self.text.clip_offset(end, Bias::Right))
++    }
++
++    /// Return one rectangle per visual segment of a logical line's byte range.
++    pub fn code_match_bounds(&self, row: usize, range: std::ops::Range<usize>) -> Vec<Bounds<Pixels>> {
++        let Some(layout) = self.last_layout.as_ref() else { return vec![] };
++        let Some(line) = layout.line(row) else { return vec![] };
++        let mut start = line.first_byte();
++        let mut result = Vec::new();
++        for (i, segment) in line.wrapped_lines.iter().enumerate() {
++            let end = start + segment.len;
++            if range.start < end && range.end > start {
++                let x = segment.x_for_index(range.start.saturating_sub(start));
++                let right = segment.x_for_index(range.end.min(end) - start);
++                result.push(Bounds::new(
++                    point(layout.line_number_width + x, (line.first_row + i) * layout.line_height),
++                    gpui::size(right - x, layout.line_height),
++                ));
++            }
++            start = end;
++            if start >= range.end { break; }
++        }
++        result
++    }
++
++    /// Snapshot logical row tops, including projected rows, wraps and attachments.
++    pub fn viewport_rows(&self) -> Option<(Vec<Pixels>, bool)> {
++        let layout = self.last_layout.as_ref()?;
++        let offset = self.scroll_handle.offset().y;
++        let mut top = offset;
++        let mut rows = Vec::new();
++        for (ix, line) in self.text_wrapper.lines.iter().enumerate() {
++            top += self.line_gaps.before(ix);
++            if top > px(0.) { break; }
++            rows.push(top);
++            top += line.height(layout.line_height);
++        }
++        let at_end = offset < px(0.) && self.scroll_size.height + offset <= self.input_bounds.size.height + px(1.);
++        Some((rows, at_end))
++    }
++
++    /// Restore before selecting visible rows, independently of caret tracking.
++    pub fn restore_viewport_row(&mut self, row: usize, within: Pixels) {
++        self.pending_row = Some((row, within));
++    }
++
+     /// Scroll to make the given offset visible.
+     ///
+     /// If `direction` is Some, will keep edges at the same side.
+@@ -1359,10 +1607,15 @@
+         let line_height = last_layout.line_height;
+ 
+         let point = self.text.offset_to_point(offset);
+-
+         let row = point.row;
+-
+-        let mut row_offset_y = px(0.);
++        if self.text_wrapper.folds.iter().any(|r| r.contains(&row)) {
++            let mut folds = std::mem::take(&mut self.text_wrapper.folds);
++            folds.retain(|r| !r.contains(&row));
++            self.text_wrapper.set_folds(folds);
++            cx.notify();
++        }
++
++        let mut row_offset_y = last_layout.line_gaps.through(row);
+         for (ix, wrap_line) in self.text_wrapper.lines.iter().enumerate() {
+             if ix == row {
+                 break;
+@@ -1453,7 +1706,15 @@
+                 new_text = new_text.replace('\n', "");
+             }
+ 
++            // Keep pasted Markdown separate from adjacent runs of typing.
++            let separate = self.line_renderer.is_some() && !self.disabled && !new_text.is_empty();
++            if separate {
++                self.start_undo_step();
++            }
+             self.replace_text_in_range_silent(None, &new_text, window, cx);
++            if separate {
++                self.start_undo_step();
++            }
+             self.scroll_to(self.cursor(), None, cx);
+         }
+     }
+@@ -1463,6 +1724,14 @@
+             return;
+         }
+ 
++        // Live documents can change blocks between two fast keystrokes.
++        // Keep a run of typing or adjacent deletes together, not distant edits.
++        if self.line_renderer.is_some() {
++            let moved = self.history.undos().last().is_some_and(|last| {
++                last.new_range.end != range.start && last.new_range.start != range.end
++            });
++            self.history.begin_edit(moved);
++        }
+         let old_text = text.slice(range.clone()).to_string();
+         let new_range = range.start..range.start + new_text.len();
+ 
+@@ -1507,16 +1776,38 @@
+         }
+     }
+ 
+-    pub(crate) fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
++    /// The marked string is part of the displayed rope until committed or cancelled.
++    pub fn has_marked_text(&self) -> bool {
++        self.ime_marked_range.is_some()
++    }
++
++    /// The preedit span in the same UTF-8 coordinates as text() and cursor().
++    pub fn marked_text_bytes(&self) -> Option<Range<usize>> {
++        self.ime_marked_range.map(Into::into)
++    }
++
++    /// The last painted insertion caret in window coordinates, including scroll.
++    pub fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
++        let mut caret = self.last_layout.as_ref()?.cursor_bounds?;
++        caret.origin.y += self.scroll_handle.offset().y;
++        Some(caret)
++    }
++
++    /// Alula context menus use the editor's own hit test for paste and selection.
++    pub fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
++        self.mouse_hit(position).0
++    }
++
++    fn mouse_hit(&self, position: Point<Pixels>) -> (usize, usize) {
+         // If the text is empty, always return 0
+         if self.text.len() == 0 {
+-            return 0;
++            return (0, 0);
+         }
+ 
+         let (Some(bounds), Some(last_layout)) =
+             (self.last_bounds.as_ref(), self.last_layout.as_ref())
+         else {
+-            return 0;
++            return (0, 0);
+         };
+ 
+         let line_height = last_layout.line_height;
+@@ -1535,6 +1826,7 @@
+         let inner_position = position - bounds.origin - point(line_number_width, px(0.));
+ 
+         let mut index = last_layout.visible_range_offset.start;
++        let mut wrap_end = None;
+         let mut y_offset = last_layout.visible_top;
+         for (ix, line) in self
+             .text_wrapper
+@@ -1543,7 +1835,14 @@
+             .skip(last_layout.visible_range.start)
+             .enumerate()
+         {
++            y_offset += last_layout.line_gaps.before(last_layout.visible_range.start + ix);
+             let line_origin = self.line_origin_with_y_offset(&mut y_offset, line, line_height);
++            if let Some(a) = &last_layout.line_gaps.attachment
++                && a.row == last_layout.visible_range.start + ix
++                && (y_offset..y_offset + a.height).contains(&inner_position.y)
++            {
++                return (self.cursor(), self.cursor());
++            }
+             let pos = inner_position - line_origin;
+ 
+             let Some(line_layout) = last_layout.lines.get(ix) else {
+@@ -1560,8 +1859,13 @@
+                 break;
+             }
+ 
+-            if let Some(v) = line_layout.closest_index_for_position(pos, line_height) {
+-                index += v;
++            if let Some((v, boundary)) = line_layout.hit_indices(pos, line_height) {
++                if v != boundary { wrap_end = Some(index + boundary); }
++                index = match (&self.line_hit_test, last_layout.wrap_width, &line_layout.projection) {
++                    (Some(hit), Some(width), Some(projection)) =>
++                        hit(index, v, projection.visual_row(pos.y, line_height), pos.x, width),
++                    _ => index + v,
++                };
+                 break;
+             } else if pos.y < px(0.) {
+                 break;
+@@ -1579,9 +1883,10 @@
+ 
+         if self.masked {
+             // When is masked, the index is char index, need convert to byte index.
+-            self.text.char_index_to_offset(index)
++            let byte = self.text.char_index_to_offset(index);
++            (byte, byte)
+         } else {
+-            index
++            (index, wrap_end.unwrap_or(index).min(self.text.len()))
+         }
+     }
+ 
+@@ -1610,7 +1915,7 @@
+     /// The offset is the UTF-8 offset.
+     ///
+     /// Ensure the offset use self.next_boundary or self.previous_boundary to get the correct offset.
+-    pub(crate) fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
++    pub fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+         self.clear_inline_completion(cx);
+ 
+         let offset = offset.clamp(0, self.text.len());
+@@ -1691,7 +1996,8 @@
+ 
+     /// Returns the true to let InputElement to render cursor, when Input is focused and current BlinkCursor is visible.
+     pub(crate) fn show_cursor(&self, window: &Window, cx: &App) -> bool {
+-        (self.focus_handle.is_focused(window) || self.is_context_menu_open(cx))
++        !(self.disabled && self.line_renderer.is_some())
++            && (self.focus_handle.is_focused(window) || self.is_context_menu_open(cx))
+             && self.blink_cursor.read(cx).visible()
+             && window.is_window_active()
+     }
+@@ -1757,7 +2063,12 @@
+             return;
+         }
+ 
+-        let offset = self.index_for_mouse_position(event.position);
++        let (_, offset) = self.mouse_hit(event.position);
++        if let Some(anchor) = self.wrap_drag_anchor {
++            if anchor == offset { return; }
++            self.wrap_drag_anchor = None;
++            self.selected_range = (anchor..anchor).into();
++        }
+         self.select_to(offset, cx);
+     }
+ 
+@@ -1993,6 +2304,7 @@
+         if let Some(diagnostics) = self.mode.diagnostics_mut() {
+             diagnostics.reset(&self.text)
+         }
++        self.invalidate_code_tokens();
+         self.text_wrapper
+             .update(&self.text, &range, &Rope::from(new_text), cx);
+         self.mode
+@@ -2048,6 +2360,7 @@
+         if let Some(diagnostics) = self.mode.diagnostics_mut() {
+             diagnostics.reset(&self.text)
+         }
++        self.invalidate_code_tokens();
+         self.text_wrapper
+             .update(&self.text, &range, &Rope::from(new_text), cx);
+         self.mode
+@@ -2091,7 +2404,8 @@
+         let mut y_offset = last_layout.visible_top;
+         let mut index_offset = last_layout.visible_range_offset.start;
+ 
+-        for line in last_layout.lines.iter() {
++        for (ix, line) in last_layout.lines.iter().enumerate() {
++            y_offset += last_layout.line_gaps.before(last_layout.visible_range.start + ix);
+             if start_origin.is_some() && end_origin.is_some() {
+                 break;
+             }
+@@ -2136,6 +2450,9 @@
+     ) -> Option<usize> {
+         let last_layout = self.last_layout.as_ref()?;
+         let line_height = last_layout.line_height;
++        if self.line_renderer.is_some() || self.mode.is_code_editor() && self.soft_wrap {
++            return Some(self.offset_to_utf16(self.index_for_mouse_position(point)));
++        }
+         let line_point = self.last_bounds?.localize(&point)?;
+         let offset = last_layout.visible_range_offset.start;
+ 
+--- a/src/input/text_wrapper.rs
++++ b/src/input/text_wrapper.rs
+@@ -1,38 +1,43 @@
+-use std::ops::Range;
++use std::{ops::Range, rc::Rc};
+ 
+ use gpui::{App, Font, LineFragment, Pixels, Point, ShapedLine, Size, Window, point, px, size};
+ use ropey::Rope;
+ use smallvec::SmallVec;
+ 
+-use crate::input::RopeExt;
++use crate::input::{RopeExt, LineProjection, ProjectLine};
+ 
+ /// A line with soft wrapped lines info.
+ #[derive(Debug, Clone)]
+ pub(super) struct LineItem {
+-    /// The original line text, without end `\n`.
+-    line: Rope,
++    pub(super) hidden: bool,
++    pub(super) projection: Option<LineProjection>,
+     /// The soft wrapped lines relative byte range (0..line.len) of this line (Include first line).
+     ///
+     /// Not contains the line end `\n`.
+-    pub(super) wrapped_lines: Vec<Range<usize>>,
++    pub(super) wrapped_lines: Rc<[Range<usize>]>,
+ }
+ 
+ impl LineItem {
+     /// Get the bytes length of this line.
+     #[inline]
+     pub(super) fn len(&self) -> usize {
+-        self.line.len()
++        self.wrapped_lines.last().map_or(0, |r| r.end)
+     }
+ 
+     /// Get number of soft wrapped lines of this line (include the first line).
+     #[inline]
+     pub(super) fn lines_len(&self) -> usize {
+-        self.wrapped_lines.len()
++        if self.hidden { return 0; }
++        self.projection.as_ref().map_or(self.wrapped_lines.len(), |p| p.0.len())
+     }
+ 
+     /// Get the height of this line item with given line height.
+     pub(super) fn height(&self, line_height: Pixels) -> Pixels {
+-        self.lines_len() as f32 * line_height
++        self.lines_len() as f32 * line_height + self.extra_height()
++    }
++
++    pub(super) fn extra_height(&self) -> Pixels {
++        self.projection.as_ref().map_or(px(0.), |p| p.extra_height())
+     }
+ }
+ 
+@@ -51,6 +56,7 @@
+     text: Rope,
+     /// Total wrapped lines (Inlucde the first line), value is start and end index of the line.
+     soft_lines: usize,
++    pub(super) projection_height: Pixels,
+     font: Font,
+     font_size: Pixels,
+     /// If is none, it means the text is not wrapped
+@@ -60,6 +66,11 @@
+     /// The lines by split \n
+     pub(super) lines: Vec<LineItem>,
+ 
++    projected: bool,
++    // Only synchronized, wrapped code views need random access to row edges.
++    pub(super) folds: Vec<Range<usize>>,
++    code_starts: std::cell::OnceCell<Vec<usize>>,
++    pub(super) code_row_revision: u64,
+     _initialized: bool,
+ }
+ 
+@@ -72,8 +83,13 @@
+             font_size,
+             wrap_width,
+             soft_lines: 0,
++            projection_height: px(0.),
+             longest_row: LongestRow::default(),
+             lines: Vec::new(),
++            projected: false,
++            folds: Vec::new(),
++            code_starts: Default::default(),
++            code_row_revision: 1,
+             _initialized: false,
+         }
+     }
+@@ -87,6 +103,42 @@
+     #[inline]
+     pub(super) fn len(&self) -> usize {
+         self.soft_lines
++    }
++
++    // Folds change visual height only. Logical rows, UTF-8 offsets and
++    // wrap boundaries stay valid through nested folds and reflow.
++    pub(super) fn set_folds(&mut self, folds: Vec<Range<usize>>) {
++        self.folds = folds;
++        self.apply_folds();
++        self.invalidate_code_rows();
++        self.soft_lines = self.lines.iter().map(LineItem::lines_len).sum();
++    }
++
++    fn apply_folds(&mut self) {
++        for line in &mut self.lines { line.hidden = false; }
++        for range in &self.folds {
++            if let Some(lines) = self.lines.get_mut(range.clone()) {
++                for line in lines { line.hidden = true; }
++            }
++        }
++    }
++
++    fn invalidate_code_rows(&mut self) {
++        self.code_starts.take();
++        self.code_row_revision = self.code_row_revision.wrapping_add(1).max(1);
++    }
++
++    pub(super) fn code_starts(&self) -> &[usize] {
++        self.code_starts.get_or_init(|| {
++            let mut starts = Vec::with_capacity(self.lines.len() + 1);
++            let mut row = 0;
++            for line in &self.lines {
++                starts.push(row);
++                row += line.lines_len();
++            }
++            starts.push(row);
++            starts
++        })
+     }
+ 
+     /// Get the line item by row index.
+@@ -185,26 +237,25 @@
+         let new_end_offset = changed_text.line_end_offset(new_end_row);
+         let new_range = new_start_offset..new_end_offset;
+ 
+-        let mut new_lines = vec![];
++        let mut new_lines = Vec::with_capacity(new_end_row - new_start_row + 1);
+         let wrap_width = self.wrap_width;
+ 
+-        // line not contains `\n`.
+-        for (ix, line) in Rope::from(changed_text.slice(new_range))
+-            .iter_lines()
+-            .enumerate()
+-        {
+-            let line_str = line.to_string();
+-            let mut wrapped_lines = vec![];
++        // The slice ends before the final LF. Strip only interior LFs,
++        // preserving CR bytes and the last empty row after a trailing LF.
++        for (ix, line) in changed_text.slice(new_range).lines(ropey::LineType::LF).enumerate() {
++            let row = new_start_row + ix;
++            let len = line.len() - usize::from(row < new_end_row);
++            let mut wrapped_lines = SmallVec::<[Range<usize>; 1]>::new();
+             let mut prev_boundary_ix = 0;
+ 
+-            if line_str.len() > longest_row_len {
+-                longest_row_ix = new_start_row + ix;
+-                longest_row_len = line_str.len();
++            if len > longest_row_len {
++                longest_row_ix = row;
++                longest_row_len = len;
+             }
+ 
+             // If wrap_width is Pixels::MAX, skip wrapping to disable word wrap
+             if let Some(wrap_width) = wrap_width {
+-                // Here only have wrapped line, if there is no wrap meet, the `line_wraps` result will empty.
++                let line_str: std::borrow::Cow<'_, str> = line.slice(..len).into();
+                 for boundary in wrap_line(&line_str, wrap_width) {
+                     wrapped_lines.push(prev_boundary_ix..boundary.ix);
+                     prev_boundary_ix = boundary.ix;
+@@ -212,13 +263,14 @@
+             }
+ 
+             // Reset of the line
+-            if !line_str[prev_boundary_ix..].is_empty() || prev_boundary_ix == 0 {
+-                wrapped_lines.push(prev_boundary_ix..line.len());
++            if prev_boundary_ix < len || prev_boundary_ix == 0 {
++                wrapped_lines.push(prev_boundary_ix..len);
+             }
+ 
+             new_lines.push(LineItem {
+-                line: Rope::from(line),
+-                wrapped_lines,
++                hidden: false,
++                projection: None,
++                wrapped_lines: wrapped_lines.as_slice().into(),
+             });
+         }
+ 
+@@ -228,6 +280,11 @@
+             self.lines.splice(rows_range, new_lines);
+         }
+ 
++        self.invalidate_code_rows();
++        if !self.folds.is_empty() {
++            if &self.text != changed_text { self.folds.clear(); }
++            self.apply_folds();
++        }
+         self.text = changed_text.clone();
+         self.soft_lines = self.lines.iter().map(|l| l.lines_len()).sum();
+         self.longest_row = LongestRow {
+@@ -241,6 +298,32 @@
+     /// If the `text` is the same as the current text, do nothing.
+     fn update_all(&mut self, text: &Rope, cx: &mut App) {
+         self.update(text, &(0..text.len()), &text, cx);
++    }
++
++    // Keep the original soft wraps intact for source mode and edits that
++    // turn a structured line back into ordinary text.
++    pub(super) fn project(&mut self, project: Option<&ProjectLine>, line_height: Pixels, window: &Window) {
++        if project.is_none() && !self.projected {
++            return;
++        }
++        self.invalidate_code_rows();
++        self.projected = project.is_some();
++        let mut start = 0;
++        self.soft_lines = 0;
++        self.projection_height = px(0.);
++        for line in &mut self.lines {
++            line.projection = if let Some(f) = project {
++                let end = start + line.len();
++                // Borrow the document. Only uncached structured rows need
++                // to materialize text, even if a file has many short lines.
++                f(start..end, &self.text, self.wrap_width.unwrap_or(Pixels::MAX), line_height, window)
++            } else {
++                None
++            };
++            self.soft_lines += line.lines_len();
++            self.projection_height += line.extra_height();
++            start += line.len() + 1;
++        }
+     }
+ 
+     /// Return display point (with soft wrap) from the given byte offset in the text.
+@@ -259,6 +342,10 @@
+             .sum::<usize>();
+ 
+         let local_offset = offset.saturating_sub(start);
++        if let Some(p) = &line.projection {
++            let ix = p.row(local_offset);
++            return DisplayPoint::new(wrapped_row + ix, ix, local_offset);
++        }
+         for (ix, range) in line.wrapped_lines.iter().enumerate() {
+             if range.contains(&local_offset) {
+                 return DisplayPoint::new(
+@@ -284,6 +371,11 @@
+             if wrapped_row + line.lines_len() > point.row {
+                 let line_start = self.text.line_start_offset(row);
+                 let local_row = point.row.saturating_sub(wrapped_row);
++                if let Some(p) = &line.projection {
++                    if let Some(r) = p.0[local_row].first() {
++                        return line_start + r.start;
++                    }
++                }
+                 if let Some(range) = line.wrapped_lines.get(local_row) {
+                     return line_start + (range.start + point.column).min(range.end);
+                 } else {
+@@ -339,17 +431,30 @@
+ pub(crate) struct LineLayout {
+     /// Total bytes length of this line.
+     len: usize,
+-    /// The soft wrapped lines of this line (Include the first line).
+-    pub(crate) wrapped_lines: SmallVec<[ShapedLine; 1]>,
++    pub(super) projection: Option<LineProjection>,
++    // Keep empty layouts small. ShapedLine itself reserves 32 decoration
++    // runs inline, even for a folded line that will never be painted.
++    pub(crate) wrapped_lines: Vec<ShapedLine>,
+     pub(crate) longest_width: Pixels,
++    // For minified lines, only a viewport-sized slice has shaped glyphs.
++    // Keep all break positions for precise byte/row conversion outside it.
++    pub(super) first_row: usize,
++    all_breaks: Option<Rc<[Range<usize>]>>,
+ }
+ 
+ impl LineLayout {
++    pub(super) fn hidden(len: usize) -> Self {
++        Self { len, ..Self::new() }
++    }
++
+     pub(crate) fn new() -> Self {
+         Self {
+             len: 0,
++            projection: None,
+             longest_width: px(0.),
+-            wrapped_lines: SmallVec::new(),
++            first_row: 0,
++            all_breaks: None,
++            wrapped_lines: Vec::new(),
+         }
+     }
+ 
+@@ -366,12 +471,51 @@
+             .max()
+             .unwrap_or_default();
+         self.longest_width = width;
+-        self.wrapped_lines = wrapped_lines;
++        self.wrapped_lines = wrapped_lines.into_vec();
+     }
+ 
+     #[inline]
+     pub(super) fn len(&self) -> usize {
+         self.len
++    }
++
++    pub(super) fn restrict(&mut self, all: &Rc<[Range<usize>]>, first: usize) {
++        self.first_row = first;
++        self.len = all.last().map_or(0, |r| r.end);
++        self.all_breaks = Some(all.clone());
++    }
++
++    pub(super) fn first_byte(&self) -> usize {
++        self.all_breaks.as_ref().map_or(0, |all| all[self.first_row].start)
++    }
++
++    pub(super) fn total_rows(&self) -> usize {
++        self.all_breaks.as_ref().map_or(self.wrapped_lines.len(), |all| all.len())
++    }
++
++    // Keep source indices on every visual row. A continuation in one
++    // cell can precede text in the next cell in source order.
++    pub(super) fn project(&mut self, projection: LineProjection) {
++        if self.wrapped_lines.len() > 1 {
++            // Prearranged fragments share one source line, including caret stops
++            // at soft boundaries that have distinct positions on adjacent rows.
++            debug_assert_eq!(self.wrapped_lines.len(), projection.0.len());
++            self.len = self.wrapped_lines[0].len();
++        } else if projection.0.len() > 1 {
++            let full = self.wrapped_lines.pop().unwrap();
++            for spans in projection.0.iter() {
++                let mut row = full.clone().with_len(self.len);
++                for run in &mut std::sync::Arc::get_mut(&mut row).unwrap().runs {
++                    run.glyphs.retain(|g| {
++                        let i = spans.partition_point(|r| r.end < g.index);
++                        spans.get(i).is_some_and(|r| r.start <= g.index)
++                    });
++                    run.glyphs.shrink_to_fit();
++                }
++                self.wrapped_lines.push(row);
++            }
++        }
++        self.projection = Some(projection);
+     }
+ 
+     /// Get the position (x, y) for the given index in this line layout.
+@@ -383,11 +527,26 @@
+         offset: usize,
+         line_height: Pixels,
+     ) -> Option<Point<Pixels>> {
++        if let Some(p) = &self.projection {
++            if offset > self.len { return None; }
++            let i = p.row(offset);
++            return Some(point(self.wrapped_lines[i].x_for_index(offset), p.text_top(i, line_height)));
++        }
++        if let Some(rows) = &self.all_breaks {
++            if offset > self.len { return None; }
++            let row = rows.partition_point(|r| r.end <= offset).min(rows.len() - 1);
++            // Scrolling to an unshaped segment needs only its vertical
++            // position. Its glyphs are resolved in the next viewport.
++            let x = row.checked_sub(self.first_row)
++                .and_then(|i| self.wrapped_lines.get(i))
++                .map_or(px(0.), |line| line.x_for_index(offset - rows[row].start));
++            return Some(point(x, row * line_height));
++        }
+         let mut acc_len = 0;
+         let mut offset_y = px(0.);
+ 
+         for (i, line) in self.wrapped_lines.iter().enumerate() {
+-            let is_last = i + 1 == self.wrapped_lines.len();
++            let is_last = self.first_row + i + 1 == self.total_rows();
+             let line_len = if is_last { line.len + 1 } else { line.len };
+ 
+             let range = acc_len..(acc_len + line_len);
+@@ -404,9 +563,9 @@
+ 
+     /// Get the closest index for the given x in this line layout.
+     pub(super) fn closest_index_for_x(&self, x: Pixels) -> usize {
+-        let mut acc_len = 0;
++        let mut acc_len = self.first_byte();
+         for (i, line) in self.wrapped_lines.iter().enumerate() {
+-            let is_last = i + 1 == self.wrapped_lines.len();
++            let is_last = self.first_row + i + 1 == self.total_rows();
+             if x <= line.width {
+                 let mut ix = line.closest_index_for_x(x);
+                 if !is_last && ix == line.text.len() {
+@@ -432,19 +591,49 @@
+         pos: Point<Pixels>,
+         line_height: Pixels,
+     ) -> Option<usize> {
+-        let mut offset = 0;
+-        let mut line_top = px(0.);
++        self.hit_indices(pos, line_height).map(|(caret, _)| caret)
++    }
++
++    // The same byte ends one wrapped row and starts the next. Return
++    // the caret on the hit row and the full half-open selection boundary.
++    pub(super) fn hit_indices(
++        &self,
++        pos: Point<Pixels>,
++        line_height: Pixels,
++    ) -> Option<(usize, usize)> {
++        if let Some(p) = &self.projection {
++            if pos.y < px(0.) { return None; }
++            if pos.y >= self.size(line_height).height || p.0.is_empty() { return None; }
++            let i = p.visual_row(pos.y, line_height);
++            let row = &self.wrapped_lines[i];
++            let at = row.closest_index_for_x(pos.x);
++            // Only single-span prose shares the byte at the soft wrap.
++            // Explicit breaks skip bytes, and cells end in delimiter glyphs.
++            if let [span] = p.0[i].as_slice()
++                && at >= span.end
++                && let Some([next]) = p.0.get(i + 1).map(Vec::as_slice)
++                && span.end == next.start
++                && let Some(last) = row.runs.iter().rev().find_map(|run| run.glyphs.last())
++                && span.contains(&last.index)
++            {
++                return Some((last.index, span.end));
++            }
++            return Some((at, at));
++        }
++        let mut offset = self.first_byte();
++        let mut line_top = self.first_row * line_height;
+         for (i, line) in self.wrapped_lines.iter().enumerate() {
+-            let is_last = i + 1 == self.wrapped_lines.len();
++            let is_last = self.first_row + i + 1 == self.total_rows();
+             let line_bottom = line_top + line_height;
+             if pos.y >= line_top && pos.y < line_bottom {
+                 let mut ix = line.closest_index_for_x(pos.x);
++                let boundary = offset + ix;
+                 if !is_last && ix == line.text.len() {
+                     // For soft wrap line, we can't put the cursor at the end of the line.
+                     let c_len = line.text.chars().last().map(|c| c.len_utf8()).unwrap_or(0);
+                     ix = ix.saturating_sub(c_len);
+                 }
+-                return Some(offset + ix);
++                return Some((offset + ix, boundary));
+             }
+ 
+             offset += line.text.len();
+@@ -459,8 +648,8 @@
+         pos: Point<Pixels>,
+         line_height: Pixels,
+     ) -> Option<usize> {
+-        let mut offset = 0;
+-        let mut line_top = px(0.);
++        let mut offset = self.first_byte();
++        let mut line_top = self.first_row * line_height;
+         for line in self.wrapped_lines.iter() {
+             let line_bottom = line_top + line_height;
+             if pos.y >= line_top && pos.y < line_bottom {
+@@ -476,7 +665,7 @@
+     }
+ 
+     pub(super) fn size(&self, line_height: Pixels) -> Size<Pixels> {
+-        size(self.longest_width, self.wrapped_lines.len() * line_height)
++        size(self.longest_width, self.projection.as_ref().map_or(self.total_rows() * line_height, |p| p.0.len() * line_height + p.extra_height()))
+     }
+ 
+     pub(super) fn paint(
+@@ -488,7 +677,7 @@
+     ) {
+         for (ix, line) in self.wrapped_lines.iter().enumerate() {
+             _ = line.paint(
+-                pos + point(px(0.), ix * line_height),
++                pos + point(px(0.), self.projection.as_ref().map_or((self.first_row + ix) * line_height, |p| p.text_top(ix, line_height))),
+                 line_height,
+                 window,
+                 cx,
+@@ -685,7 +874,7 @@
+         wrapper._update(&text, &range, &Rope::from(new_text), &mut fake_wrap_line);
+         assert_eq!(text.to_string(), "");
+         assert_eq!(wrapper.lines.len(), 1);
+-        assert_eq!(wrapper.lines[0].wrapped_lines, vec![0..0]);
++        assert_eq!(wrapper.lines[0].wrapped_lines.as_ref(), &[0..0]);
+ 
+         // Test update_all
+         let range = 0..text.len();
+@@ -728,23 +917,27 @@
+         wrapper.lines = vec![
+             // range: 0..15
+             LineItem {
+-                line: Rope::from("Hello, 世界!\r"),
+-                wrapped_lines: vec![0..15],
++                hidden: false,
++                projection: None,
++                wrapped_lines: Rc::from([0..15]),
+             },
+             // range: 16..36
+             LineItem {
+-                line: Rope::from("This is second line."),
+-                wrapped_lines: vec![0..10, 10..20],
++                hidden: false,
++                projection: None,
++                wrapped_lines: Rc::from([0..10, 10..20]),
+             },
+             // range: 37..56
+             LineItem {
+-                line: Rope::from("This is third line."),
+-                wrapped_lines: vec![0..9, 9..15, 15..20],
++                hidden: false,
++                projection: None,
++                wrapped_lines: Rc::from([0..9, 9..15, 15..20]),
+             },
+             // range: 57..79
+             LineItem {
+-                line: Rope::from("这里是第 4 行。"),
+-                wrapped_lines: vec![0..22],
++                hidden: false,
++                projection: None,
++                wrapped_lines: Rc::from([0..22]),
+             },
+         ];
+ 
+--- a/src/input/element.rs
++++ b/src/input/element.rs
+@@ -1,7 +1,7 @@
+ use std::{ops::Range, rc::Rc};
+ 
+ use gpui::{
+-    App, Bounds, Corners, Element, ElementId, ElementInputHandler, Entity, GlobalElementId, Half,
++    App, Bounds, Corners, Element, ElementId, ElementInputHandler, Entity, GlobalElementId,
+     HighlightStyle, Hitbox, Hsla, IntoElement, LayoutId, MouseButton, MouseMoveEvent, Path, Pixels,
+     Point, ShapedLine, SharedString, Size, Style, TextRun, TextStyle, UnderlineStyle, Window, fill,
+     point, px, relative, size,
+@@ -23,6 +23,18 @@
+ pub(super) struct TextElement {
+     pub(crate) state: Entity<InputState>,
+     placeholder: SharedString,
++}
++
++impl InputState {
++    /// Rectangles used to paint a source byte range in the current viewport.
++    pub fn range_rects(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
++        let (Some(layout), Some(bounds)) = (&self.last_layout, self.last_bounds) else {
++            return Vec::new();
++        };
++        let visible = &layout.visible_range_offset;
++        let range = range.start.max(visible.start)..range.end.min(visible.end);
++        TextElement::match_rects(range, layout, &bounds)
++    }
+ }
+ 
+ impl TextElement {
+@@ -108,10 +120,19 @@
+         let mut cursor_start = None;
+         let mut cursor_end = None;
+ 
+-        let mut prev_lines_offset = 0;
+-        let mut offset_y = px(0.);
+-        for (ix, wrap_line) in text_wrapper.lines.iter().enumerate() {
++        // Start on the first row that can contain an endpoint. Keep the
++        // shaped-line logic for wrapped cursors and reversed selections.
++        let at = cursor.min(selected_range.start);
++        let (first, mut prev_lines_offset, mut offset_y) = if at > 0 && state.uniform_code_rows() {
++            let point = state.text.offset_to_point(at);
++            let visual = state.code_row_starts().get(point.row).copied().unwrap_or(point.row);
++            (point.row, at - point.column, visual * line_height)
++        } else {
++            (0, 0, px(0.))
++        };
++        for (ix, wrap_line) in text_wrapper.lines.iter().enumerate().skip(first) {
+             let row = ix;
++            offset_y += last_layout.line_gaps.before(row);
+             let line_origin = point(px(0.), offset_y);
+ 
+             // break loop if all cursor positions are found
+@@ -174,7 +195,7 @@
+             (cursor_pos, cursor_start, cursor_end)
+         {
+             let selection_changed = state.last_selected_range != Some(selected_range);
+-            if selection_changed && !is_selected_all {
++            if selection_changed && !is_selected_all && state.line_renderer.is_none() {
+                 scroll_offset.x = if scroll_offset.x + cursor_pos.x
+                     > (bounds.size.width - line_number_width - RIGHT_MARGIN)
+                 {
+@@ -246,137 +267,88 @@
+         (cursor_bounds, scroll_offset, current_row)
+     }
+ 
+-    /// Layout the match range to a Path.
++    // Use the actual shaped span on each visual row. Adjacent rows need
++    // not share an indent, wrap width or even a common edge (block gaps).
++    fn match_rects(
++        range: Range<usize>,
++        layout: &LastLayout,
++        bounds: &Bounds<Pixels>,
++    ) -> Vec<Bounds<Pixels>> {
++        let mut rects = Vec::new();
++        let visible = &layout.visible_range_offset;
++        if range.is_empty() || range.start < visible.start || range.end > visible.end {
++            return rects;
++        }
++
++        let height = layout.line_height;
++        let origin = bounds.origin + point(layout.line_number_width, layout.visible_top);
++        let mut push = |row: &ShapedLine, span: Range<usize>, y, newline: bool| {
++            if span.is_empty() && !newline { return; }
++            let left = row.x_for_index(span.start);
++            let right = row.x_for_index(span.end);
++            // Only an otherwise invisible selected newline needs a minimum width.
++            let width = if newline && left == right { px(6.) } else { (right - left).abs() };
++            if width > px(0.) {
++                rects.push(Bounds::new(origin + point(left.min(right), y), size(width, height)));
++            }
++        };
++        let mut start = visible.start;
++        let mut top = px(0.);
++        for (ix, line) in layout.lines.iter().enumerate() {
++            if start >= range.end { break; }
++            top += layout.line_gaps.before(layout.visible_range.start + ix);
++            let end = start + line.len();
++            if end >= range.start {
++                if let Some(projection) = &line.projection {
++                    // A projected row can contain several disjoint table cells.
++                    // Hidden pipes, padding and <br> tags are not selectable.
++                    let from = range.start.saturating_sub(start);
++                    let to = range.end - start;
++                    for (i, spans) in projection.0.iter().enumerate() {
++                        let y = top + projection.text_top(i, height);
++                        for span in spans {
++                            let part = from.max(span.start)..to.min(span.end);
++                            push(&line.wrapped_lines[i], part, y, false);
++                        }
++                    }
++                } else {
++                    // Wrapped rows share a boundary byte. An endpoint there
++                    // belongs only to the previous row for a half-open range.
++                    let mut at = start + line.first_byte();
++                    for (i, row) in line.wrapped_lines.iter().enumerate() {
++                        if at >= range.end { break; }
++                        let next = at + row.len();
++                        let newline = next == end && range.end > end;
++                        let part = range.start.saturating_sub(at)..range.end.min(next) - at;
++                        let y = top + (line.first_row + i) * height;
++                        push(row, part, y, newline);
++                        at = next;
++                    }
++                }
++            }
++            top += line.size(height).height;
++            start = end + 1;
++        }
++        rects
++    }
++
+     pub(crate) fn layout_match_range(
+         range: Range<usize>,
+         last_layout: &LastLayout,
+         bounds: &Bounds<Pixels>,
+     ) -> Option<Path<Pixels>> {
+-        if range.is_empty() {
+-            return None;
+-        }
+-
+-        if range.start < last_layout.visible_range_offset.start
+-            || range.end > last_layout.visible_range_offset.end
+-        {
+-            return None;
+-        }
+-
+-        let line_height = last_layout.line_height;
+-        let visible_top = last_layout.visible_top;
+-        let visible_start_offset = last_layout.visible_range_offset.start;
+-        let lines = &last_layout.lines;
+-        let line_number_width = last_layout.line_number_width;
+-
+-        let start_ix = range.start;
+-        let end_ix = range.end;
+-
+-        let mut prev_lines_offset = visible_start_offset;
+-        let mut offset_y = visible_top;
+-        let mut line_corners = vec![];
+-
+-        for line in lines.iter() {
+-            let line_size = line.size(line_height);
+-            let line_wrap_width = line_size.width;
+-
+-            let line_origin = point(px(0.), offset_y);
+-
+-            let line_cursor_start =
+-                line.position_for_index(start_ix.saturating_sub(prev_lines_offset), line_height);
+-            let line_cursor_end =
+-                line.position_for_index(end_ix.saturating_sub(prev_lines_offset), line_height);
+-
+-            if line_cursor_start.is_some() || line_cursor_end.is_some() {
+-                let start = line_cursor_start
+-                    .unwrap_or_else(|| line.position_for_index(0, line_height).unwrap());
+-
+-                let end = line_cursor_end
+-                    .unwrap_or_else(|| line.position_for_index(line.len(), line_height).unwrap());
+-
+-                // Split the selection into multiple items
+-                let wrapped_lines =
+-                    (end.y / line_height).ceil() as usize - (start.y / line_height).ceil() as usize;
+-
+-                let mut end_x = end.x;
+-                if wrapped_lines > 0 {
+-                    end_x = line_wrap_width;
+-                }
+-
+-                // Ensure at least 6px width for the selection for empty lines.
+-                end_x = end_x.max(start.x + px(6.));
+-
+-                line_corners.push(Corners {
+-                    top_left: line_origin + point(start.x, start.y),
+-                    top_right: line_origin + point(end_x, start.y),
+-                    bottom_left: line_origin + point(start.x, start.y + line_height),
+-                    bottom_right: line_origin + point(end_x, start.y + line_height),
+-                });
+-
+-                // wrapped lines
+-                for i in 1..=wrapped_lines {
+-                    let start = point(px(0.), start.y + i as f32 * line_height);
+-                    let mut end = point(end.x, end.y + i as f32 * line_height);
+-                    if i < wrapped_lines {
+-                        end.x = line_size.width;
+-                    }
+-
+-                    line_corners.push(Corners {
+-                        top_left: line_origin + point(start.x, start.y),
+-                        top_right: line_origin + point(end.x, start.y),
+-                        bottom_left: line_origin + point(start.x, start.y + line_height),
+-                        bottom_right: line_origin + point(end.x, start.y + line_height),
+-                    });
+-                }
+-            }
+-
+-            if line_cursor_start.is_some() && line_cursor_end.is_some() {
+-                break;
+-            }
+-
+-            offset_y += line_size.height;
+-            // +1 for skip the last `\n`
+-            prev_lines_offset += line.len() + 1;
+-        }
+-
+-        let mut points = vec![];
+-        if line_corners.is_empty() {
+-            return None;
+-        }
+-
+-        // Fix corners to make sure the left to right direction
+-        for corners in &mut line_corners {
+-            if corners.top_left.x > corners.top_right.x {
+-                std::mem::swap(&mut corners.top_left, &mut corners.top_right);
+-                std::mem::swap(&mut corners.bottom_left, &mut corners.bottom_right);
+-            }
+-        }
+-
+-        for corners in &line_corners {
+-            points.push(corners.top_right);
+-            points.push(corners.bottom_right);
+-            points.push(corners.bottom_left);
+-        }
+-
+-        let mut rev_line_corners = line_corners.iter().rev().peekable();
+-        while let Some(corners) = rev_line_corners.next() {
+-            points.push(corners.top_left);
+-            if let Some(next) = rev_line_corners.peek() {
+-                if next.top_left.x > corners.top_left.x {
+-                    points.push(point(next.top_left.x, corners.top_left.y));
+-                }
+-            }
+-        }
+-
+-        // print_points_as_svg_path(&line_corners, &points);
+-
+-        let path_origin = bounds.origin + point(line_number_width, px(0.));
+-        let first_p = *points.get(0).unwrap();
++        let rects = Self::match_rects(range, last_layout, bounds);
++        if rects.is_empty() { return None; }
++        // Close each rectangle separately. Connecting the left edges of
++        // nested list items cuts a diagonal through the preceding marker.
+         let mut builder = gpui::PathBuilder::fill();
+-        builder.move_to(path_origin + first_p);
+-        for p in points.iter().skip(1) {
+-            builder.line_to(path_origin + *p);
+-        }
+-
++        for rect in rects {
++            builder.move_to(rect.origin);
++            builder.line_to(rect.top_right());
++            builder.line_to(rect.bottom_right());
++            builder.line_to(rect.bottom_left());
++            builder.close();
++        }
+         builder.build().ok()
+     }
+ 
+@@ -492,17 +464,37 @@
+             return (0..1, visible_top);
+         }
+ 
+-        let total_lines = state.text_wrapper.len();
++        let total_lines = state.text_wrapper.lines.len();
+         let scroll_top = if let Some(deferred_scroll_offset) = state.deferred_scroll_offset {
+             deferred_scroll_offset.y
+         } else {
+             state.scroll_handle.offset().y
+         };
+ 
++        // Code has uniform visual rows. Use the same prefix index as the
++        // gutter for folds and soft wraps. Projected documents with extra
++        // spacing and attachments keep their measured heights below.
++        if line_height > px(0.) && state.uniform_code_rows() {
++            let starts = state.code_row_starts();
++            let before = |y: Pixels| {
++                // Count rows whose bottom is strictly above y. Equal
++                // boundaries are significant, including zero-height folds.
++                if starts.is_empty() {
++                    ((y / line_height).ceil() as usize).saturating_sub(1).min(total_lines)
++                } else {
++                    starts[1..].partition_point(|&end| end * line_height < y)
++                }
++            };
++            let first = before(-scroll_top).saturating_sub(1);
++            let end = (before(input_height - scroll_top) + extra_rows).min(total_lines);
++            let visual = starts.get(first).copied().unwrap_or(first);
++            return (first..end, visual * line_height);
++        }
++
+         let mut visible_range = 0..total_lines;
+         let mut line_bottom = px(0.);
+         for (ix, line) in state.text_wrapper.lines.iter().enumerate() {
+-            let wrapped_height = line.height(line_height);
++            let wrapped_height = line.height(line_height) + state.line_gaps.before(ix);
+             line_bottom += wrapped_height;
+ 
+             if line_bottom < -scroll_top {
+@@ -527,17 +519,12 @@
+         style: &TextStyle,
+         window: &mut Window,
+     ) -> (Pixels, usize) {
+-        let total_lines = text.lines_len();
+-        let line_number_len = match total_lines {
+-            0..=9999 => 5,
+-            10000..=99999 => 6,
+-            100000..=999999 => 7,
+-            _ => 8,
+-        };
+-
+-        let line_number_width = if state.mode.line_number() {
++        // Size the gutter for the widest actual line number.
++        let line_number_len = text.lines_len().max(1).ilog10() as usize + 1;
++
++        let line_number_width = if state.mode.line_number() && state.line_renderer.is_none() {
+             let empty_line_number = window.text_system().shape_line(
+-                "+".repeat(line_number_len).into(),
++                "0".repeat(line_number_len).into(),
+                 font_size,
+                 &[TextRun {
+                     len: line_number_len,
+@@ -550,7 +537,8 @@
+                 None,
+             );
+ 
+-            empty_line_number.width + px(6.) + LINE_NUMBER_RIGHT_MARGIN
++            // Leave the fold control room without crowding the digits.
++            empty_line_number.width + px(13.) + LINE_NUMBER_RIGHT_MARGIN
+         } else {
+             px(0.)
+         };
+@@ -650,6 +638,7 @@
+         font_size: Pixels,
+         runs: &[TextRun],
+         bg_segments: &[(Range<usize>, Hsla)],
++        viewport_height: Pixels,
+         window: &mut Window,
+     ) -> Vec<LineLayout> {
+         let is_single_line = state.mode.is_single_line();
+@@ -685,24 +674,65 @@
+                 .collect();
+         }
+ 
+-        let visible_text = display_text
++        // A collapsed section can put thousands of hidden source lines
++        // between two visible rows. Only materialize text we will shape.
++        let slice_visible = !text_wrapper.folds.is_empty()
++            || state.project_line.is_some() && text_wrapper.lines[visible_range.clone()].iter().any(|l| l.lines_len() == 0)
++            || state.mode.is_code_editor() && state.soft_wrap
++            && state.line_renderer.is_none()
++            && text_wrapper.longest_row.len > crate::highlighter::MAX_HIGHLIGHT_CHARS;
++        // Do not copy a multi-megabyte logical line on every scroll tick.
++        let visible_text = (!slice_visible).then(|| display_text
+             .slice_lines(visible_range.start..visible_range.end)
+-            .to_string();
+-
+-        let mut lines = vec![];
++            .to_string());
++        let mut strings = visible_text.as_deref().map(|s| s.split('\n'));
++
++        let mut lines = Vec::with_capacity(visible_range.len());
+         let mut offset = 0;
+-        for (ix, line) in visible_text.split("\n").enumerate() {
++        let mut y = last_layout.visible_top - state.code_viewport().0;
++        let h = last_layout.line_height;
++        for ix in 0..visible_range.len() {
+             let line_item = text_wrapper
+                 .lines
+                 .get(visible_range.start + ix)
+                 .expect("line should exists in text_wrapper");
+ 
+-            debug_assert_eq!(line_item.len(), line.len());
++            let line = strings.as_mut().and_then(Iterator::next);
++            let len = line_item.len();
++            // Zero-row projections and code folds both preserve source bytes
++            // without producing any glyphs, decorations or hit targets.
++            if line_item.lines_len() == 0 {
++                lines.push(LineLayout::hidden(len));
++                offset += len + 1;
++                continue;
++            }
++            debug_assert!(line.is_none_or(|s| s.len() == len));
+ 
+             let mut line_layout = LineLayout::new();
+             let mut wrapped_lines = SmallVec::with_capacity(1);
+ 
+-            for range in &line_item.wrapped_lines {
++            let whole = 0..len;
++            let ranges = if line_item.projection.is_some() {
++                std::slice::from_ref(&whole)
++            } else {
++                line_item.wrapped_lines.as_ref()
++            };
++            y += last_layout.line_gaps.before(visible_range.start + ix);
++            let windowed = state.mode.is_code_editor() && state.soft_wrap
++                && state.line_renderer.is_none()
++                && len > crate::highlighter::MAX_HIGHLIGHT_CHARS
++                && ranges.len() > 1 && h > px(0.);
++            // One overscan row each side covers fractional scrolling and the
++            // one-row caret adjustment made later in this prepaint pass.
++            let (first, end) = if windowed {
++                let first = ((-y / h).floor() as usize).saturating_sub(1).min(ranges.len() - 1);
++                let end = ((viewport_height - y) / h).ceil() as usize;
++                (first, (end + 1).clamp(first + 1, ranges.len()))
++            } else {
++                (0, ranges.len())
++            };
++            y += line_item.height(h);
++            for range in &ranges[first..end] {
+                 let line_runs = runs_for_range(runs, offset, &range);
+                 let line_runs = if bg_segments.is_empty() {
+                     line_runs
+@@ -714,19 +744,32 @@
+                     )
+                 };
+ 
+-                let sub_line: SharedString = line[range.clone()].to_string().into();
+-                let shaped_line = window
+-                    .text_system()
+-                    .shape_line(sub_line, font_size, &line_runs, None);
+-
+-                wrapped_lines.push(shaped_line);
++                let start = visible_range_offset.start + offset + range.start;
++                let sub_line: SharedString = match line {
++                    Some(text) => text[range.clone()].to_string().into(),
++                    None => display_text.slice(start..start + range.len()).to_string().into(),
++                };
++                let composing = state.ime_marked_range.as_ref()
++                    .is_some_and(|r| r.start < start + sub_line.len() && r.end > start);
++                if let Some(render) = &state.line_renderer {
++                    wrapped_lines.extend(render(start, state.cursor(), sub_line, last_layout.wrap_width.unwrap_or(Pixels::MAX),
++                        composing.then_some(line_runs.as_slice()), window));
++                } else {
++                    wrapped_lines.push(window.text_system().shape_line(sub_line, font_size, &line_runs, None));
++                }
+             }
+ 
+             line_layout.set_wrapped_lines(wrapped_lines);
++            if first > 0 || end < ranges.len() {
++                line_layout.restrict(&line_item.wrapped_lines, first);
++            }
++            if let Some(p) = &line_item.projection {
++                line_layout.project(p.clone());
++            }
+             lines.push(line_layout);
+ 
+             // +1 for the `\n`
+-            offset += line.len() + 1;
++            offset += len + 1;
+         }
+ 
+         lines
+@@ -741,7 +784,6 @@
+         cx: &mut App,
+     ) -> Option<Vec<(Range<usize>, HighlightStyle)>> {
+         let state = self.state.read(cx);
+-        let text = &state.text;
+         let is_multi_line = state.mode.is_multi_line();
+ 
+         let (highlighter, diagnostics) = match &state.mode {
+@@ -752,26 +794,28 @@
+             } => (highlighter.borrow(), diagnostics),
+             _ => return None,
+         };
+-        let highlighter = highlighter.as_ref()?;
++        highlighter.as_ref()?;
+ 
+         let mut offset = visible_byte_range.start;
+         let mut styles = vec![];
+ 
+-        for line in text
+-            .iter_lines()
+-            .skip(visible_range.start)
+-            .take(visible_range.len())
+-        {
+-            let line_len = if is_multi_line {
+-                // +1 for `\n`
+-                line.len() + 1
+-            } else {
+-                line.len()
+-            };
+-
++        let mut skipped = None;
++        for line in state.text_wrapper.lines.iter().skip(visible_range.start).take(visible_range.len()) {
++            let line_len = line.len() + usize::from(is_multi_line);
++            if line.hidden {
++                skipped.get_or_insert(offset);
++                offset += line_len;
++                continue;
++            }
++            // runs_for_range counts UTF-8 bytes from the visible range start.
++            // Keep a single unstyled run across each gap of hidden rows.
++            if let Some(start) = skipped.take() {
++                styles.push((start..offset, HighlightStyle::default()));
++            }
+             let range = offset..offset + line_len;
+-            let line_styles = highlighter.styles(&range, &cx.theme().highlight_theme);
+-            styles = gpui::combine_highlights(styles, line_styles).collect();
++            // code_styles clips and orders each line's disjoint intervals.
++            // Only diagnostics and hover below can overlap these runs.
++            styles.extend(state.code_styles(&range, &cx.theme().highlight_theme));
+ 
+             offset = range.end;
+         }
+@@ -795,8 +839,8 @@
+     last_layout: LastLayout,
+     /// The lines only contains the visible lines in the viewport, based on `visible_range`.
+     ///
+-    /// The child is the soft lines.
+-    line_numbers: Option<Vec<SmallVec<[ShapedLine; 1]>>>,
++    /// One label per logical line, regardless of wrap count.
++    line_numbers: Option<Vec<Option<ShapedLine>>>,
+     /// Size of the scrollable area by entire lines.
+     scroll_size: Size<Pixels>,
+     cursor_bounds: Option<Bounds<Pixels>>,
+@@ -923,13 +967,76 @@
+         let font = style.font();
+         let text_size = style.font_size.to_pixels(window.rem_size());
+ 
++        let line_height = window.line_height();
+         self.state.update(cx, |state, cx| {
+             state.text_wrapper.set_font(font, text_size, cx);
++            state.code_line_height = line_height;
++            if state.soft_wrap && state.mode.is_code_editor() && state.line_renderer.is_none() {
++                // Shape at the new viewport width in the same frame as a wrap toggle.
++                let numbers = Self::layout_line_numbers(state, &state.text, text_size, &window.text_style(), window).0;
++                state.text_wrapper.set_wrap_width(Some((bounds.size.width - numbers - RIGHT_MARGIN).max(px(1.))), cx);
++            }
++            if state.line_renderer.is_some() {
++                let width = (bounds.size.width - RIGHT_MARGIN).max(px(1.));
++                state.text_wrapper.set_wrap_width(Some(width), cx);
++                if let Some(a) = state.line_gaps.attachment.as_mut() {
++                    a.height = (a.measure)(width);
++                }
++            }
+             state.text_wrapper.prepare_if_need(&state.text, cx);
++            state.text_wrapper.project(state.project_line.as_ref(), line_height, window);
++            if state.line_renderer.is_some() {
++                // Resolve the live viewport once, before picking visible rows.
++                // A three-line code-editor margin would otherwise overscroll
++                // for one frame on every edit at EOF, then snap back in paint.
++                let height = bounds.size.height;
++                let content = state.text_wrapper.len() as f32 * line_height + state.text_wrapper.projection_height
++                    + state.line_gaps.through(state.text_wrapper.lines.len());
++                let mut y = state.scroll_handle.offset().y;
++                let follow_caret = state.last_cursor != Some(state.cursor())
++                    && state.selected_range.len() != state.text.len();
++                if let Some((row, within)) = state.pending_row.take() {
++                    let lines = &state.text_wrapper.lines;
++                    let row = row.min(lines.len());
++                    let height: Pixels = lines[..row].iter().fold(px(0.), |h, line| h + line.height(line_height));
++                    y = -height - state.line_gaps.through(row) - within;
++                } else if state.deferred_scroll_offset.is_some() || follow_caret {
++                    let display = state.text_wrapper.offset_to_display_point(state.cursor());
++                    let source_row = state.text.offset_to_point(state.cursor()).row;
++                    let extra = state.text_wrapper.lines.iter().take(source_row)
++                        .fold(px(0.), |h, line| h + line.extra_height());
++                    let local = state.text_wrapper.lines.get(source_row)
++                        .and_then(|line| line.projection.as_ref())
++                        .map_or(display.local_row * line_height, |p| p.top(display.local_row, line_height));
++                    let top = (display.row - display.local_row) * line_height + local + extra + state.line_gaps.through(source_row);
++                    let last_visible_top = (height - line_height).max(px(0.));
++                    y = y.clamp(-top, last_visible_top - top);
++                }
++                let min_y = (height - content).min(px(0.));
++                state.deferred_scroll_offset = Some(point(px(0.), y.clamp(min_y, px(0.))));
++            } else if let Some((row, within)) = state.pending_row.take() {
++                // Reflow the viewport independently of a caret scrolled out of sight.
++                state.code_reveal = None;
++                let top = state.text_wrapper.lines.iter().take(row)
++                    .fold(px(0.), |y, line| y + line.height(line_height));
++                let limit = (state.text_wrapper.len() as f32 * line_height - bounds.size.height).max(px(0.));
++                state.deferred_scroll_offset = Some(point(px(0.), -(top + within).clamp(px(0.), limit)));
++            } else if let Some(previous) = state.code_reveal.take() {
++                // Resolve before shaping: a temporary cursor would paint the wrong rows.
++                let height = bounds.size.height;
++                let top = if state.soft_wrap || !state.text_wrapper.folds.is_empty() {
++                    state.text_wrapper.offset_to_display_point(state.cursor()).row * line_height
++                } else {
++                    state.text.offset_to_point(state.cursor()).row * line_height
++                };
++                let limit = (state.text_wrapper.len() as f32 * line_height - height).max(px(0.));
++                let scroll = previous.filter(|&y| top >= y && top + line_height <= y + height)
++                    .unwrap_or(top - (height - line_height).max(px(0.)) / 3.);
++                state.deferred_scroll_offset = Some(point(px(0.), -scroll.clamp(px(0.), limit)));
++            }
+         });
+ 
+         let state = self.state.read(cx);
+-        let line_height = window.line_height();
+ 
+         let (visible_range, visible_top) =
+             self.calculate_visible_range(&state, line_height, bounds.size.height);
+@@ -982,6 +1089,7 @@
+         let mut last_layout = LastLayout {
+             visible_range,
+             visible_top,
++            line_gaps: state.line_gaps.clone(),
+             visible_range_offset: visible_start_offset..visible_end_offset,
+             line_height,
+             wrap_width,
+@@ -1068,6 +1176,7 @@
+             text_size,
+             &runs,
+             &document_colors,
++            bounds.size.height,
+             window,
+         );
+ 
+@@ -1107,23 +1216,15 @@
+         let ghost_lines_height = ghost_line_count as f32 * line_height;
+ 
+         let total_wrapped_lines = state.text_wrapper.len();
+-        let empty_bottom_height = if state.mode.is_code_editor() {
+-            bounds
+-                .size
+-                .height
+-                .half()
+-                .max(BOTTOM_MARGIN_ROWS * line_height)
+-        } else {
+-            px(0.)
+-        };
+-
++        // Alula: the last visual row ends the scroll range.
+         let scroll_size = size(
+             if longest_line_width + line_number_width + RIGHT_MARGIN > bounds.size.width {
+                 longest_line_width + line_number_width + RIGHT_MARGIN
+             } else {
+                 longest_line_width
+             },
+-            (total_wrapped_lines as f32 * line_height + empty_bottom_height + ghost_lines_height)
++            (total_wrapped_lines as f32 * line_height + ghost_lines_height + state.text_wrapper.projection_height
++                + state.line_gaps.through(state.text_wrapper.lines.len()))
+                 .max(bounds.size.height),
+         );
+ 
+@@ -1169,7 +1270,7 @@
+             self.layout_document_colors(&document_colors, &last_layout, &bounds);
+ 
+         let state = self.state.read(cx);
+-        let line_numbers = if state.mode.line_number() {
++        let line_numbers = if state.mode.line_number() && state.line_renderer.is_none() {
+             let mut line_numbers = vec![];
+             let other_line_runs = vec![TextRun {
+                 len: line_number_len,
+@@ -1189,8 +1290,12 @@
+             }];
+ 
+             // build line numbers
+-            for (ix, line) in last_layout.lines.iter().enumerate() {
++            for ix in 0..last_layout.lines.len() {
+                 let ix = last_layout.visible_range.start + ix;
++                if state.text_wrapper.lines.get(ix).is_some_and(|l| l.hidden) {
++                    line_numbers.push(None);
++                    continue;
++                }
+                 let line_no = format!("{:>width$}", ix + 1, width = line_number_len).into();
+ 
+                 let runs = if current_row == Some(ix) {
+@@ -1199,16 +1304,7 @@
+                     &other_line_runs
+                 };
+ 
+-                let mut sub_lines: SmallVec<[ShapedLine; 1]> = SmallVec::new();
+-                sub_lines.push(
+-                    window
+-                        .text_system()
+-                        .shape_line(line_no, text_size, &runs, None),
+-                );
+-                for _ in 0..line.wrapped_lines.len().saturating_sub(1) {
+-                    sub_lines.push(ShapedLine::default());
+-                }
+-                line_numbers.push(sub_lines);
++                line_numbers.push(Some(window.text_system().shape_line(line_no, text_size, &runs, None)));
+             }
+             Some(line_numbers)
+         } else {
+@@ -1275,9 +1371,9 @@
+ 
+         // And reset focused_input when next_frame start
+         window.on_next_frame({
+-            let state = self.state.clone();
++            let id = self.state.entity_id();
+             move |window, cx| {
+-                if !focused && Root::read(window, cx).focused_input.as_ref() == Some(&state) {
++                if !focused && Root::read(window, cx).focused_input.as_ref().is_some_and(|s| s.entity_id() == id) {
+                     Root::update(window, cx, |root, _, cx| {
+                         root.focused_input = None;
+                         cx.notify();
+@@ -1311,11 +1407,11 @@
+             offset_y += invisible_top_padding;
+ 
+             // Each item is the normal lines.
+-            for (ix, lines) in line_numbers.iter().enumerate() {
++            for ix in 0..line_numbers.len() {
+                 let row = visible_range.start + ix;
+                 let is_active = prepaint.current_row == Some(row);
+                 let p = point(input_bounds.origin.x, origin.y + offset_y);
+-                let height = line_height * lines.len() as f32;
++                let height = prepaint.last_layout.lines[ix].size(line_height).height;
+                 // Paint the current line background
+                 if is_active {
+                     if let Some(bg_color) = active_line_color {
+@@ -1329,6 +1425,33 @@
+             }
+         }
+ 
++        if let (Some(paint), caret) = (state.line_background.clone(), state.cursor()) {
++            let layout = &prepaint.last_layout;
++            let mut start = layout.visible_range_offset.start;
++            let mut pos = origin + point(layout.line_number_width, invisible_top_padding);
++            let row_size = size(layout.wrap_width.unwrap_or(bounds.size.width), line_height);
++            for (ix, line) in layout.lines.iter().enumerate() {
++                pos.y += layout.line_gaps.before(layout.visible_range.start + ix);
++                if line.wrapped_lines.is_empty() {
++                    start += line.len() + 1;
++                    continue;
++                }
++                if line.projection.is_some() {
++                    let height = line.size(line_height).height;
++                    paint(start, caret, Bounds::new(pos, size(row_size.width, height)), &line.wrapped_lines, line.projection.as_ref(), window, cx);
++                    start += line.len() + 1;
++                    pos.y += height;
++                    continue;
++                }
++                for row in &line.wrapped_lines {
++                    paint(start, caret, Bounds::new(pos, row_size), std::slice::from_ref(row), None, window, cx);
++                    start += row.len();
++                    pos.y += line_height;
++                }
++                start += 1; // newline
++            }
++        }
++
+         // Paint indent guides
+         if let Some(path) = prepaint.indent_guides_path.take() {
+             window.paint_path(path, cx.theme().border.opacity(0.85));
+@@ -1367,6 +1490,7 @@
+ 
+         for (ix, line) in prepaint.last_layout.lines.iter().enumerate() {
+             let row = visible_range.start + ix;
++            offset_y += prepaint.last_layout.line_gaps.before(row);
+             let p = point(
+                 origin.x + prepaint.last_layout.line_number_width,
+                 origin.y + offset_y,
+@@ -1375,6 +1499,14 @@
+             // Paint the actual line
+             _ = line.paint(p, line_height, window, cx);
+             offset_y += line.size(line_height).height;
++
++            if let Some(a) = &prepaint.last_layout.line_gaps.attachment
++                && row == a.row
++            {
++                let width = prepaint.last_layout.wrap_width.unwrap_or(bounds.size.width);
++                let area = Bounds::new(point(p.x, origin.y + offset_y), size(width, a.height));
++                (a.paint)(area, window, cx);
++            }
+ 
+             // After the cursor row, paint ghost lines (which shifts subsequent content down)
+             if has_ghost_lines && Some(row) == prepaint.current_row {
+@@ -1424,13 +1556,14 @@
+             ));
+ 
+             // Each item is the normal lines.
+-            for (ix, lines) in line_numbers.iter().enumerate() {
++            for (ix, label) in line_numbers.iter().enumerate() {
+                 let row = visible_range.start + ix;
+ 
+                 let p = point(input_bounds.origin.x, origin.y + offset_y);
+                 let is_active = prepaint.current_row == Some(row);
+ 
+-                let height = line_height * lines.len() as f32;
++                let height = prepaint.last_layout.lines[ix].size(line_height).height;
++                let Some(label) = label else { continue; };
+                 // paint active line number background
+                 if is_active {
+                     if let Some(bg_color) = active_line_color {
+@@ -1441,10 +1574,8 @@
+                     }
+                 }
+ 
+-                for line in lines {
+-                    _ = line.paint(p, line_height, window, cx);
+-                    offset_y += line_height;
+-                }
++                _ = label.paint(p, line_height, window, cx);
++                offset_y += height;
+ 
+                 // Add ghost line height after cursor row for line numbers alignment
+                 if !prepaint.ghost_lines.is_empty() && prepaint.current_row.is_some() {
+--- a/src/scroll/scrollbar.rs
++++ b/src/scroll/scrollbar.rs
+@@ -583,7 +583,9 @@
+ 
+             let bounds = Bounds {
+                 origin: if is_vertical {
+-                    point(hitbox.origin.x + hitbox.size.width - WIDTH, hitbox.origin.y)
++                    // Alula: keep the vertical track visible in a horizontally panned editor.
++                    let right = hitbox.right().min(window.content_mask().bounds.right());
++                    point(right - WIDTH, hitbox.origin.y)
+                 } else {
+                     point(
+                         hitbox.origin.x,
+--- a/src/menu/popup_menu.rs
++++ b/src/menu/popup_menu.rs
+@@ -1,7 +1,6 @@
+ use crate::actions::{Cancel, Confirm, SelectDown, SelectUp};
+ use crate::actions::{SelectLeft, SelectRight};
+ use crate::menu::menu_item::MenuItemElement;
+-use crate::scroll::ScrollableElement;
+ use crate::{ActiveTheme, Icon, IconName, Sizable as _, h_flex, v_flex};
+ use crate::{Side, Size, StyledExt, kbd::Kbd};
+ use gpui::{
+@@ -278,6 +277,7 @@
+     min_width: Option<Pixels>,
+     max_width: Option<Pixels>,
+     max_height: Option<Pixels>,
++    viewport: Option<Rc<std::cell::Cell<Bounds<Pixels>>>>,
+     bounds: Bounds<Pixels>,
+     size: Size,
+     check_side: Side,
+@@ -304,6 +304,7 @@
+             min_width: None,
+             max_width: None,
+             max_height: None,
++            viewport: None,
+             check_side: Side::Left,
+             bounds: Bounds::default(),
+             scrollable: false,
+@@ -351,7 +352,21 @@
+         self
+     }
+ 
+-    /// Set the menu to be scrollable to show vertical scrollbar.
++    /// Keep this menu and its submenus within a host pane's vertical extent.
++    pub fn vertical_viewport(mut self, viewport: Rc<std::cell::Cell<Bounds<Pixels>>>) -> Self {
++        self.viewport = Some(viewport);
++        self
++    }
++
++    /// Apply the menu's placement rule to a related floating card.
++    pub fn bounded(
++        viewport: Rc<std::cell::Cell<Bounds<Pixels>>>,
++        menu: impl IntoElement,
++    ) -> impl IntoElement {
++        BoundedMenu { menu: menu.into_any_element(), viewport }
++    }
++
++    /// Allow scrolling within the available height without drawing a scrollbar.
+     ///
+     /// NOTE: If this is true, the sub-menus will cannot be support.
+     pub fn scrollable(mut self, scrollable: bool) -> Self {
+@@ -624,6 +639,9 @@
+         let parent_menu = cx.entity().downgrade();
+         submenu.update(cx, |view, _| {
+             view.parent_menu = Some(parent_menu);
++            if self.viewport.is_some() {
++                view.viewport = self.viewport.clone();
++            }
+         });
+ 
+         self.menu_items.push(
+@@ -640,7 +658,7 @@
+     }
+ 
+     /// Use small size, the menu item will have smaller height.
+-    pub(crate) fn small(mut self) -> Self {
++    pub fn small(mut self) -> Self {
+         self.size = Size::Small;
+         self
+     }
+@@ -1237,6 +1255,10 @@
+             window_half_height.min(px(450.))
+         });
+ 
++        let max_height = self.viewport.as_ref().map_or(max_height, |viewport| {
++            // The list sits inside a one-pixel border on each side.
++            max_height.min((viewport.get().size.height - px(2.)).max(px(0.)))
++        });
+         let has_left_icon = self
+             .menu_items
+             .iter()
+@@ -1249,8 +1271,15 @@
+             radius: cx.theme().radius.min(px(8.)),
+         };
+ 
+-        v_flex()
++        let menu = v_flex()
+             .id("popup-menu")
++            .when(self.viewport.is_some(), |d| {
++                d.debug_selector(|| if self.parent_menu.is_some() {
++                    "bounded-submenu".into()
++                } else {
++                    "bounded-menu".into()
++                })
++            })
+             .key_context(CONTEXT)
+             .track_focus(&self.focus_handle)
+             .on_action(cx.listener(Self::select_up))
+@@ -1304,9 +1333,53 @@
+                         .size_full()
+                     }),
+             )
+-            .when(self.scrollable, |this| {
+-                // TODO: When the menu is limited by `overflow_y_scroll`, the sub-menu will cannot be displayed.
+-                this.vertical_scrollbar(&self.scroll_handle)
+-            })
++            .into_any_element();
++        match &self.viewport {
++            Some(viewport) => Self::bounded(viewport.clone(), menu).into_any_element(),
++            None => menu,
++        }
+     }
+ }
++
++// The window anchor cannot see a pane's edges. Position the measured card
++// before GPUI registers hitboxes so clicks and painting use the same offset.
++struct BoundedMenu {
++    menu: AnyElement,
++    viewport: Rc<std::cell::Cell<Bounds<Pixels>>>,
++}
++
++impl IntoElement for BoundedMenu {
++    type Element = Self;
++    fn into_element(self) -> Self { self }
++}
++
++impl gpui::Element for BoundedMenu {
++    type RequestLayoutState = ();
++    type PrepaintState = ();
++
++    fn id(&self) -> Option<gpui::ElementId> { None }
++    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> { None }
++
++    fn request_layout(
++        &mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>,
++        w: &mut Window, cx: &mut App,
++    ) -> (gpui::LayoutId, ()) {
++        (self.menu.request_layout(w, cx), ())
++    }
++
++    fn prepaint(
++        &mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>,
++        bounds: Bounds<Pixels>, _: &mut (), w: &mut Window, cx: &mut App,
++    ) {
++        let pane = self.viewport.get();
++        let dy = (pane.bottom() - bounds.bottom()).min(px(0.)).max(pane.top() - bounds.top());
++        w.with_element_offset(gpui::point(px(0.), dy), |w| self.menu.prepaint(w, cx));
++    }
++
++    fn paint(
++        &mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>,
++        _: Bounds<Pixels>, _: &mut (), _: &mut (), w: &mut Window, cx: &mut App,
++    ) {
++        self.menu.paint(w, cx)
++    }
++}
+--- a/src/highlighter/diagnostics.rs
++++ b/src/highlighter/diagnostics.rs
+@@ -1,7 +1,6 @@
+ use std::{
+     cmp::Ordering,
+     ops::{Deref, Range},
+-    usize,
+ };
+ 
+ use gpui::{px, App, HighlightStyle, Hsla, SharedString, UnderlineStyle};
+--- a/src/highlighter/highlighter.rs
++++ b/src/highlighter/highlighter.rs
+@@ -4,11 +4,10 @@
+ use anyhow::{anyhow, Context, Result};
+ use gpui::{HighlightStyle, SharedString};
+ 
+-use ropey::{ChunkCursor, Rope};
++use ropey::Rope;
+ use std::{
+     collections::{BTreeSet, HashMap},
+     ops::Range,
+-    usize,
+ };
+ use sum_tree::Bias;
+ use tree_sitter::{
+@@ -39,39 +38,39 @@
+     parser: Parser,
+     /// The last parsed tree.
+     tree: Option<Tree>,
++    // Sorted byte spans omitted from presentation parsing only.
++    plain_rows: Vec<Range<usize>>,
+ }
+ 
+-struct TextProvider<'a>(&'a Rope);
+-struct ByteChunks<'a> {
+-    cursor: ChunkCursor<'a>,
+-    end: usize,
+-}
+-impl<'a> tree_sitter::TextProvider<&'a [u8]> for TextProvider<'a> {
+-    type I = ByteChunks<'a>;
++pub(crate) const MAX_HIGHLIGHT_CHARS: usize = 10_000;
+ 
+-    fn text(&mut self, node: tree_sitter::Node) -> Self::I {
+-        let range = node.byte_range();
+-        let cursor = self.0.chunk_cursor_at(range.start);
+-
+-        ByteChunks {
+-            cursor,
+-            end: range.end,
++fn oversized_rows(text: &Rope) -> Vec<Range<usize>> {
++    let mut spans = Vec::new();
++    // Jump by the lower byte bound, so editing a large document of ordinary
++    // short lines does not require slicing and scanning every row.
++    let mut next = MAX_HIGHLIGHT_CHARS;
++    while next < text.len() {
++        let row = text.byte_to_line_idx(next, ropey::LineType::LF);
++        let start = text.line_start_offset(row);
++        let end = text.line_end_offset(row);
++        if end - start > MAX_HIGHLIGHT_CHARS {
++            let cr = usize::from(text.byte(end - 1) == b'\r');
++            if text.slice(start..end - cr).chars().nth(MAX_HIGHLIGHT_CHARS).is_some() {
++                spans.push(start..(end + 1).min(text.len()));
++            }
+         }
++        next = end + 1 + MAX_HIGHLIGHT_CHARS;
+     }
++    spans
+ }
+ 
+-impl<'a> Iterator for ByteChunks<'a> {
+-    type Item = &'a [u8];
++struct TextProvider<'a>(&'a Rope);
++impl<'a> tree_sitter::TextProvider<&'a str> for TextProvider<'a> {
++    type I = ropey::iter::Chunks<'a>;
+ 
+-    fn next(&mut self) -> Option<Self::Item> {
+-        let cursor = &mut self.cursor;
+-        let end = self.end;
+-
+-        if cursor.next() && cursor.byte_offset() < end {
+-            Some(cursor.chunk().as_bytes())
+-        } else {
+-            None
+-        }
++    fn text(&mut self, node: tree_sitter::Node) -> Self::I {
++        // Predicates must see exactly the captured text, even across chunks.
++        self.0.slice(node.byte_range()).chunks()
+     }
+ }
+ 
+@@ -302,6 +301,7 @@
+             text: Rope::new(),
+             parser,
+             tree: None,
++            plain_rows: Vec::new(),
+         })
+     }
+ 
+@@ -315,6 +315,36 @@
+     pub fn update(&mut self, edit: Option<InputEdit>, text: &Rope) {
+         if self.text.eq(text) {
+             return;
++        }
++
++        let plain_rows = oversized_rows(text);
++        if !plain_rows.is_empty() || !self.plain_rows.is_empty() {
++            // Tree-sitter's included ranges retain original source positions.
++            // An empty range list means parse everything, so explicitly stop
++            // when the entire document is minified.
++            let mut ranges = Vec::new();
++            let mut start = 0;
++            let span = |start, end| tree_sitter::Range {
++                start_byte: start,
++                end_byte: end,
++                start_point: text.offset_to_point(start),
++                end_point: text.offset_to_point(end),
++            };
++            for row in &plain_rows {
++                if start < row.start { ranges.push(span(start, row.start)); }
++                start = row.end;
++            }
++            if !plain_rows.is_empty() && start < text.len() {
++                ranges.push(span(start, text.len()));
++            }
++            self.tree = None;
++            self.plain_rows = plain_rows;
++            if (!self.plain_rows.is_empty() && ranges.is_empty())
++                || self.parser.set_included_ranges(&ranges).is_err()
++            {
++                self.text = text.clone();
++                return;
++            }
+         }
+ 
+         let edit = edit.unwrap_or(InputEdit {
+@@ -326,11 +356,8 @@
+             new_end_position: Point::new(0, 0),
+         });
+ 
+-        let mut old_tree = self
+-            .tree
+-            .take()
+-            .unwrap_or(self.parser.parse("", None).unwrap());
+-        old_tree.edit(&edit);
++        let mut old_tree = self.tree.take();
++        if let Some(tree) = &mut old_tree { tree.edit(&edit); }
+ 
+         let new_tree = self.parser.parse_with_options(
+             &mut move |offset, _| {
+@@ -341,7 +368,7 @@
+                     &chunk[offset - chunk_byte_ix..]
+                 }
+             },
+-            Some(&old_tree),
++            old_tree.as_ref(),
+             None,
+         );
+ 
+@@ -393,30 +420,10 @@
+                 };
+ 
+                 let node_range: Range<usize> = node.start_byte()..node.end_byte();
+-                let highlight_name = SharedString::from(highlight_name.to_string());
+-
+-                // Merge near range and same highlight name
+-                let last_item = highlights.last();
+-                let last_range = last_item.map(|item| &item.range).unwrap_or(&(0..0));
+-                let last_highlight_name = last_item.map(|item| item.name.clone());
+-
+-                if last_range.end <= node_range.start
+-                    && last_highlight_name.as_ref() == Some(&highlight_name)
+-                {
+-                    highlights.push(HighlightItem::new(
+-                        last_range.start..node_range.end,
+-                        highlight_name.clone(),
+-                    ));
+-                } else if last_range == &node_range {
+-                    // case:
+-                    // last_range: 213..220, last_highlight_name: Some("property")
+-                    // last_range: 213..220, last_highlight_name: Some("string")
+-                    highlights.push(HighlightItem::new(
+-                        node_range,
+-                        last_highlight_name.unwrap_or(highlight_name),
+-                    ));
+-                } else {
+-                    highlights.push(HighlightItem::new(node_range, highlight_name.clone()));
++                // First capture wins for identical ranges. Never extend an
++                // earlier token over an intervening unstyled identifier.
++                if !highlights.last().is_some_and(|item| item.range == node_range) {
++                    highlights.push(HighlightItem::new(node_range, highlight_name.to_string()));
+                 }
+             }
+         }
+@@ -593,9 +600,24 @@
+         range: &Range<usize>,
+         theme: &HighlightTheme,
+     ) -> Vec<(Range<usize>, HighlightStyle)> {
++        self.styles_with_tokens(range, theme, &[])
++    }
++
++    pub(crate) fn styles_with_tokens(
++        &self,
++        range: &Range<usize>,
++        theme: &HighlightTheme,
++        tokens: &[(Range<usize>, &'static str)],
++    ) -> Vec<(Range<usize>, HighlightStyle)> {
+         let mut styles = vec![];
+         let start_offset = range.start;
+ 
++        let ix = self.plain_rows.partition_point(|row| row.end <= range.start);
++        if self.plain_rows.get(ix).is_some_and(|row|
++            row.start <= range.start && range.end.min(self.text.len()) <= row.end)
++        {
++            return vec![(range.clone(), HighlightStyle::default())];
++        }
+         let highlights = self.match_styles(range.clone());
+ 
+         // let mut iter_count = 0;
+@@ -604,15 +626,25 @@
+             let node_range = &item.range;
+             let name = &item.name;
+ 
+-            // Avoid start larger than end
+-            let mut node_range = node_range.start.max(range.start)..node_range.end.min(range.end);
+-            if node_range.start > node_range.end {
+-                node_range.end = node_range.start;
++            // An injected paragraph can span several rows. Captures on later
++            // rows must not extend the current row's style intervals.
++            let node_range = node_range.start.max(range.start)..node_range.end.min(range.end);
++            if node_range.is_empty() {
++                continue;
+             }
+ 
+             styles.push((node_range, theme.style(name.as_ref()).unwrap_or_default()));
+         }
+ 
++        // Later styles override earlier captures in unique_styles. Query
++        // only the visible line so folding and scrolling stay inexpensive.
++        let first = tokens.partition_point(|(r, _)| r.end <= range.start);
++        for (r, name) in tokens[first..].iter().take_while(|(r, _)| r.start < range.end) {
++            if let Some(style) = theme.style(name) {
++                styles.push((r.start.max(range.start)..r.end.min(range.end), style));
++            }
++        }
++
+         // If the matched styles is empty, return a default range.
+         if styles.len() == 0 {
+             return vec![(start_offset..range.end, HighlightStyle::default())];
+--- a/src/text/style.rs
++++ b/src/text/style.rs
+@@ -3,6 +3,10 @@
+ use gpui::{Pixels, Rems, StyleRefinement, px, rems};
+ 
+ use crate::highlighter::HighlightTheme;
++
++pub type CodeStyles = fn(&str, &str, &HighlightTheme) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>;
++pub type ImagePreview = Arc<dyn Fn(&str, bool, &mut gpui::Window, &mut gpui::App) -> gpui::AnyElement + Send + Sync>;
++pub type CodePreview = fn(&str, &str, &mut gpui::Window, &mut gpui::App) -> Option<gpui::AnyElement>;
+ 
+ /// TextViewStyle used to customize the style for [`TextView`].
+ #[derive(Clone)]
+@@ -20,12 +24,20 @@
+     pub highlight_theme: Arc<HighlightTheme>,
+     /// The style refinement for code blocks.
+     pub code_block: StyleRefinement,
++    pub code_styles: Option<CodeStyles>,
++    pub source_line_height: Option<Pixels>,
++    pub normalized_html: bool,
++    /// A document-scoped resolver takes precedence over the default URL loader.
++    pub image_preview: Option<ImagePreview>,
++    pub code_preview: Option<CodePreview>,
+     pub is_dark: bool,
+ }
+ 
+ impl PartialEq for TextViewStyle {
+     fn eq(&self, other: &Self) -> bool {
+-        self.paragraph_gap == other.paragraph_gap
++        self.source_line_height == other.source_line_height
++            && self.normalized_html == other.normalized_html
++            && self.paragraph_gap == other.paragraph_gap
+             && self.heading_base_font_size == other.heading_base_font_size
+             && self.highlight_theme == other.highlight_theme
+     }
+@@ -39,6 +51,11 @@
+             heading_font_size: None,
+             highlight_theme: HighlightTheme::default_light().clone(),
+             code_block: StyleRefinement::default(),
++            code_styles: None,
++            source_line_height: None,
++            normalized_html: false,
++            image_preview: None,
++            code_preview: None,
+             is_dark: false,
+         }
+     }
+--- a/src/text/node.rs
++++ b/src/text/node.rs
+@@ -40,6 +40,8 @@
+     pub bold: bool,
+     pub italic: bool,
+     pub strikethrough: bool,
++    pub underline: bool,
++    pub marked: bool,
+     pub code: bool,
+     pub link: Option<LinkMark>,
+ }
+@@ -119,6 +121,7 @@
+     /// The text content.
+     pub(crate) text: SharedString,
+     pub(crate) image: Option<ImageNode>,
++    pub(crate) formula: Option<SharedString>,
+     /// The text styles, each tuple contains the range of the text and the style.
+     pub(crate) marks: Vec<(Range<usize>, TextMark)>,
+ 
+@@ -127,7 +130,7 @@
+ 
+ impl PartialEq for InlineNode {
+     fn eq(&self, other: &Self) -> bool {
+-        self.text == other.text && self.image == other.image && self.marks == other.marks
++        self.text == other.text && self.image == other.image && self.formula == other.formula && self.marks == other.marks
+     }
+ }
+ 
+@@ -136,6 +139,7 @@
+         Self {
+             text: text.into(),
+             image: None,
++            formula: None,
+             marks: vec![],
+             state: Arc::new(Mutex::new(InlineState::default())),
+         }
+@@ -159,6 +163,7 @@
+ /// We are keep the selection state inside this AST Nodes.
+ #[derive(Debug, Clone, Default)]
+ pub(crate) struct Paragraph {
++    pub(super) tags: Vec<String>,
+     pub(super) span: Option<Span>,
+     pub(super) children: Vec<InlineNode>,
+     /// The link references in this paragraph, used for reference links.
+@@ -180,6 +185,7 @@
+ impl Paragraph {
+     pub(crate) fn new(text: String) -> Self {
+         Self {
++            tags: Vec::new(),
+             span: None,
+             children: vec![InlineNode::new(&text)],
+             link_refs: HashMap::new(),
+@@ -255,6 +261,7 @@
+         std::mem::replace(
+             self,
+             Paragraph {
++                tags: Vec::new(),
+                 span: None,
+                 children: vec![],
+                 link_refs: Default::default(),
+@@ -333,11 +340,13 @@
+     pub(crate) fn new(
+         code: SharedString,
+         lang: Option<SharedString>,
+-        _: &TextViewStyle,
++        style: &TextViewStyle,
+         highlight_theme: &HighlightTheme,
+     ) -> Self {
+         let mut styles = vec![];
+-        if let Some(lang) = &lang {
++        if let Some(highlight) = style.code_styles {
++            styles = highlight(lang.as_ref().map(|v| v.as_str()).unwrap_or_default(), &code, highlight_theme);
++        } else if let Some(lang) = &lang {
+             let mut highlighter = SyntaxHighlighter::new(&lang);
+             highlighter.update(None, &Rope::from_str(code.as_str()));
+             styles = highlighter.styles(&(0..code.len()), highlight_theme);
+@@ -371,6 +380,12 @@
+         cx: &mut App,
+     ) -> AnyElement {
+         let style = &node_cx.style;
++        let language = self.lang.as_ref().map(|v| v.as_str()).unwrap_or_default();
++        if let Some(preview) = style.code_preview
++            && let Some(element) = preview(language, &self.code(), window, cx)
++        {
++            return div().pb(style.paragraph_gap).child(element).into_any_element();
++        }
+ 
+         div()
+             .when(!options.is_last, |this| this.pb(style.paragraph_gap))
+@@ -384,6 +399,12 @@
+                     .text_size(cx.theme().mono_font_size)
+                     .relative()
+                     .refine_style(&style.code_block)
++                    .when(!language.is_empty(), |el| el.child(
++                        div().debug_selector(|| "markdown-code-label".into())
++                            .text_xs().font_weight(FontWeight::SEMIBOLD)
++                            .text_color(cx.theme().muted_foreground)
++                            .pb_2().child(format!("</>  {}", language.to_ascii_uppercase()))
++                    ))
+                     .child(Inline::new(
+                         "code",
+                         self.state.clone(),
+@@ -409,6 +430,7 @@
+ /// A context for rendering nodes, contains link references.
+ #[derive(Default, Clone)]
+ pub(crate) struct NodeContext {
++    pub(crate) blank_lines: Arc<[usize]>,
+     pub(crate) link_refs: HashMap<SharedString, LinkMark>,
+     pub(crate) style: TextViewStyle,
+     pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
+@@ -445,6 +467,7 @@
+         /// Only contains ListItem, others will be ignored
+         children: Vec<Node>,
+         ordered: bool,
++        start: usize,
+     },
+     ListItem {
+         children: Vec<Node>,
+@@ -588,7 +611,18 @@
+             let text_len = inline_node.text.len();
+             text.push_str(&inline_node.text);
+ 
+-            if let Some(image) = &inline_node.image {
++            if let Some(formula) = &inline_node.formula
++                && let Some(render) = node_cx.style.code_preview
++                && let Some(el) = render("inline-math", formula, _window, cx)
++            {
++                if !text.is_empty() {
++                    inline_node.state.lock().unwrap().set_text(std::mem::take(&mut text).into());
++                    child_nodes.push(Inline::new(ix, inline_node.state.clone(), std::mem::take(&mut links),
++                        std::mem::take(&mut highlights)).into_any_element());
++                }
++                child_nodes.push(el);
++                offset = 0;
++            } else if let Some(image) = &inline_node.image {
+                 if text.len() > 0 {
+                     inline_node
+                         .state
+@@ -605,25 +639,29 @@
+                         .into_any_element(),
+                     );
+                 }
+-                child_nodes.push(
+-                    img(image.url.clone())
+-                        .id(ix)
+-                        .object_fit(ObjectFit::Contain)
+-                        .max_w(relative(1.))
+-                        .when_some(image.width, |this, width| this.w(width))
+-                        .when_some(image.link.clone(), |this, link| {
+-                            let title = image.title();
+-                            this.cursor_pointer()
+-                                .tooltip(move |window, cx| {
+-                                    Tooltip::new(title.clone()).build(window, cx)
+-                                })
+-                                .on_click(move |_, _, cx| {
+-                                    cx.stop_propagation();
+-                                    cx.open_url(&link.url);
+-                                })
+-                        })
+-                        .into_any_element(),
+-                );
++                if let Some(render) = &node_cx.style.image_preview {
++                    child_nodes.push(render(&image.url.to_string(), children.len() == 1, _window, cx));
++                } else {
++                    child_nodes.push(
++                        img(image.url.clone())
++                            .id(ix)
++                            .object_fit(ObjectFit::Contain)
++                            .max_w(relative(1.))
++                            .when_some(image.width, |this, width| this.w(width))
++                            .when_some(image.link.clone(), |this, link| {
++                                let title = image.title();
++                                this.cursor_pointer()
++                                    .tooltip(move |window, cx| {
++                                        Tooltip::new(title.clone()).build(window, cx)
++                                    })
++                                    .on_click(move |_, _, cx| {
++                                        cx.stop_propagation();
++                                        cx.open_url(&link.url);
++                                    })
++                            })
++                            .into_any_element(),
++                    );
++                }
+ 
+                 text.clear();
+                 links.clear();
+@@ -647,6 +685,12 @@
+                             ..Default::default()
+                         });
+                     }
++                    if style.underline {
++                        highlight.underline = Some(gpui::UnderlineStyle { thickness: gpui::px(1.), ..Default::default() });
++                    }
++                    if style.marked {
++                        highlight.background_color = Some(gpui::rgba(0xffcb464d).into());
++                    }
+                     if style.code {
+                         highlight.background_color = Some(cx.theme().accent);
+                     }
+@@ -684,14 +728,15 @@
+                 .push(Inline::new(ix, self.state.clone(), links, highlights).into_any_element());
+         }
+ 
+-        div().id(span.unwrap_or_default()).children(child_nodes)
++        div().id(span.unwrap_or_default())
++            .when(children.iter().any(|n| n.formula.is_some() || (n.image.is_some() && children.len() > 1)), |el| el.flex().flex_wrap().items_center())
++            .children(child_nodes)
+     }
+ }
+ 
+ #[derive(Default, Clone, Copy)]
+ struct NodeRenderOptions {
+     in_list: bool,
+-    todo: bool,
+     ordered: bool,
+     depth: usize,
+     is_last: bool,
+@@ -778,12 +823,12 @@
+                     .collect::<Vec<_>>()
+                     .join("\n")
+             }
+-            Node::List { children, ordered } => children
++            Node::List { children, ordered, start } => children
+                 .iter()
+                 .enumerate()
+                 .map(|(i, child)| {
+                     let prefix = if *ordered {
+-                        format!("{}. ", i + 1)
++                        format!("{}. ", i + start)
+                     } else {
+                         "- ".to_string()
+                     };
+@@ -911,7 +956,6 @@
+                                 let text = child.render_block(
+                                     NodeRenderOptions {
+                                         depth: options.depth + 1,
+-                                        todo: checked.is_some(),
+                                         is_last: true,
+                                         ..options
+                                     },
+@@ -936,12 +980,16 @@
+                                         .relative()
+                                         .items_start()
+                                         .content_start()
+-                                        .when(!options.todo && checked.is_none(), |this| {
+-                                            this.child(list_item_prefix(
+-                                                ix,
+-                                                options.ordered,
+-                                                options.depth,
+-                                            ))
++                                        .when(checked.is_none(), |this| {
++                                            let label = if options.ordered {
++                                                format!("{}. ", ix)
++                                            } else {
++                                                list_item_prefix(ix, false, 1)
++                                            };
++                                            let marker = label.clone();
++                                            this.child(div().min_w(px(22.)).text_color(cx.theme().primary)
++                                                .debug_selector(move || format!("markdown-marker-{}", marker.trim()))
++                                                .child(label))
+                                         })
+                                         .when_some(*checked, |this, checked| {
+                                             // Todo list checkbox
+@@ -973,7 +1021,6 @@
+                                 items.push(div().ml(rems(1.)).child(child.render_block(
+                                     NodeRenderOptions {
+                                         depth: options.depth + 1,
+-                                        todo: checked.is_some(),
+                                         is_last: true,
+                                         ..options
+                                     },
+@@ -1036,7 +1083,13 @@
+                             for (row_ix, row) in table.children.iter().enumerate() {
+                                 rows.push(
+                                     div()
+-                                        .id("row")
++                                        .id(("row", row_ix))
++                                        .when(row_ix > 0, |el| el.debug_selector(move || format!("markdown-table-row-{row_ix}")))
++                                        .when(row_ix == 0, |el| el
++                                            .debug_selector(|| "markdown-table-header".into())
++                                            .bg(cx.theme().primary.opacity(0.10))
++                                            .font_weight(FontWeight::SEMIBOLD))
++                                        .when(row_ix > 0 && row_ix % 2 == 0, |el| el.bg(cx.theme().muted.opacity(0.45)))
+                                         .w_full()
+                                         .when(row_ix < table.children.len() - 1, |this| {
+                                             this.border_b_1()
+@@ -1067,14 +1120,17 @@
+                                                             align == ColumnumnAlign::Right,
+                                                             |this| this.justify_end(),
+                                                         )
+-                                                        .w(Length::Definite(relative(len as f32)))
++                                                        .w(Length::Definite(relative(len as f32 / col_lens.iter().map(|n| (*n).min(MAX_LENGTH)).sum::<usize>().max(1) as f32)))
++                                                        .min_h(window.line_height() + window.rem_size() * 0.5)
++                                                        .items_center()
+                                                         .px_2()
+                                                         .py_1()
+                                                         .when(!is_last_col, |this| {
+                                                             this.border_r_1()
+                                                                 .border_color(cx.theme().border)
+                                                         })
+-                                                        .truncate()
++                                                        .min_w_0()
++                                                        .whitespace_normal()
+                                                         .child(
+                                                             cell.children
+                                                                 .render(node_cx, window, cx),
+@@ -1125,9 +1181,15 @@
+ 
+         gpui::list(list_state, move |ix, window, cx| {
+             let is_last = ix + 1 == children.len();
+-            children[ix]
+-                .render_block(options.is_last(is_last), &node_cx, window, cx)
+-                .into_any_element()
++            let block = children[ix].render_block(options.is_last(is_last), &node_cx, window, cx);
++            if let Some(height) = node_cx.style.source_line_height
++                && let Some(&count) = node_cx.blank_lines.get(ix).filter(|n| **n > 0)
++            {
++                let gap = node_cx.style.paragraph_gap.to_pixels(window.rem_size());
++                let extra = (height * count as f32 - gap).max(gpui::px(0.));
++                return div().w_full().pt(extra).child(block).into_any_element();
++            }
++            block
+         })
+         .size_full()
+         .into_any()
+@@ -1178,7 +1240,7 @@
+ 
+                 h_flex()
+                     .id(("h", *level as usize))
+-                    .pb(rems(0.3))
++                    .pb(node_cx.style.paragraph_gap)
+                     .whitespace_normal()
+                     .text_size(text_size)
+                     .font_weight(font_weight)
+@@ -1194,7 +1256,8 @@
+                         .w_full()
+                         .text_color(cx.theme().muted_foreground)
+                         .border_l_3()
+-                        .border_color(cx.theme().secondary_active)
++                        .border_color(cx.theme().primary)
++                        .bg(cx.theme().primary.opacity(0.045))
+                         .px_4()
+                         .children({
+                             let children_len = children.len();
+@@ -1205,12 +1268,12 @@
+                         }),
+                 )
+                 .into_any_element(),
+-            Node::List { children, ordered } => v_flex()
++            Node::List { children, ordered, start } => v_flex()
+                 .id(if *ordered { "ol" } else { "ul" })
+                 .pb(mb)
+                 .children({
+                     let mut items = Vec::with_capacity(children.len());
+-                    let mut ix = 0;
++                    let mut ix = *start;
+                     for item in children.into_iter() {
+                         let is_item = item.is_list_item();
+ 
+--- a/src/text/format/markdown.rs
++++ b/src/text/format/markdown.rs
+@@ -22,7 +22,11 @@
+     cx: &mut NodeContext,
+     highlight_theme: &HighlightTheme,
+ ) -> Result<node::Node, SharedString> {
+-    markdown::to_mdast(&raw, &ParseOptions::gfm())
++    let mut options = ParseOptions::gfm();
++    options.constructs.frontmatter = true;
++    options.constructs.math_flow = true;
++    options.constructs.math_text = true;
++    markdown::to_mdast(&raw, &options)
+         .map(|n| ast_to_node(n, style, cx, highlight_theme))
+         .map_err(|e| e.to_string().into())
+ }
+@@ -63,6 +67,7 @@
+ 
+     let mut text = String::new();
+ 
++    let first = paragraph.children.len();
+     match node {
+         Node::Paragraph(val) => {
+             val.children.iter().for_each(|c| {
+@@ -73,33 +78,24 @@
+             text = val.value.clone();
+             paragraph.push_str(&val.value)
+         }
+-        Node::Emphasis(val) => {
+-            let mut child_paragraph = Paragraph::default();
+-            for child in val.children.iter() {
+-                text.push_str(&parse_paragraph(&mut child_paragraph, &child, cx));
+-            }
+-            paragraph.push(
+-                InlineNode::new(&text).marks(vec![(0..text.len(), TextMark::default().italic())]),
+-            );
+-        }
+-        Node::Strong(val) => {
+-            let mut child_paragraph = Paragraph::default();
+-            for child in val.children.iter() {
+-                text.push_str(&parse_paragraph(&mut child_paragraph, &child, cx));
+-            }
+-            paragraph.push(
+-                InlineNode::new(&text).marks(vec![(0..text.len(), TextMark::default().bold())]),
+-            );
+-        }
+-        Node::Delete(val) => {
+-            let mut child_paragraph = Paragraph::default();
+-            for child in val.children.iter() {
+-                text.push_str(&parse_paragraph(&mut child_paragraph, &child, cx));
+-            }
+-            paragraph.push(
+-                InlineNode::new(&text)
+-                    .marks(vec![(0..text.len(), TextMark::default().strikethrough())]),
+-            );
++        Node::Break(_) => {
++            text.push('\n');
++            paragraph.push_str(&text);
++        }
++        Node::Emphasis(_) | Node::Strong(_) | Node::Delete(_) => {
++            // Preserve the child runs, including nested links, code and formulas.
++            let mut nested = Paragraph::default();
++            for child in node.children().into_iter().flatten() {
++                text.push_str(&parse_paragraph(&mut nested, child, cx));
++            }
++            for child in &mut nested.children {
++                for (_, mark) in &mut child.marks {
++                    mark.bold |= matches!(node, Node::Strong(_));
++                    mark.italic |= matches!(node, Node::Emphasis(_));
++                    mark.strikethrough |= matches!(node, Node::Delete(_));
++                }
++            }
++            paragraph.merge(nested);
+         }
+         Node::InlineCode(val) => {
+             text = val.value.clone();
+@@ -147,14 +143,24 @@
+         }
+         Node::InlineMath(raw) => {
+             text = raw.value.clone();
+-            paragraph.push(
+-                InlineNode::new(&text).marks(vec![(0..text.len(), TextMark::default().code())]),
+-            );
++            let mut inline = InlineNode::new("");
++            inline.formula = Some(text.clone().into());
++            paragraph.push(inline);
+         }
+         Node::MdxTextExpression(raw) => {
+             text = raw.value.clone();
+             paragraph
+                 .push(InlineNode::new(&text).marks(vec![(0..text.len(), TextMark::default())]));
++        }
++        Node::Html(val) if cx.style.normalized_html => {
++            let tag = val.value.trim_matches(['<', '>']);
++            if let Some(end) = tag.strip_prefix('/') {
++                if let Some(i) = paragraph.tags.iter().rposition(|t| t == end) {
++                    paragraph.tags.remove(i);
++                }
++            } else if matches!(tag, "b" | "i" | "s" | "code" | "u" | "mark") && paragraph.tags.len() < 64 {
++                paragraph.tags.push(tag.to_string());
++            }
+         }
+         Node::Html(val) => match super::html::parse(&val.value, cx) {
+             Ok(el) => {
+@@ -213,6 +219,24 @@
+         }
+     }
+ 
++    if !matches!(node, Node::Paragraph(_)) && !paragraph.tags.is_empty() {
++        for child in &mut paragraph.children[first..] {
++            for (_, mark) in &mut child.marks {
++                for tag in &paragraph.tags {
++                    match tag.as_str() {
++                        "b" => mark.bold = true,
++                        "i" => mark.italic = true,
++                        "s" => mark.strikethrough = true,
++                        "code" => mark.code = true,
++                        "u" => mark.underline = true,
++                        "mark" => mark.marked = true,
++                        _ => {}
++                    }
++                }
++            }
++        }
++    }
++
+     text
+ }
+ 
+@@ -224,6 +248,15 @@
+ ) -> node::Node {
+     match value {
+         Node::Root(val) => {
++            if style.source_line_height.is_some() {
++                let mut previous = None;
++                cx.blank_lines = val.children.iter().map(|child| {
++                    let Some(p) = child.position() else { return 0 };
++                    let count = previous.map_or(0, |end: usize| p.start.line.saturating_sub(end + 1));
++                    previous = Some(p.end.line);
++                    count
++                }).collect();
++            }
+             let children = val
+                 .children
+                 .into_iter()
+@@ -255,6 +288,7 @@
+                 .collect();
+             node::Node::List {
+                 ordered: list.ordered,
++                start: list.start.unwrap_or(1) as usize,
+                 children,
+             }
+         }
+@@ -290,10 +324,11 @@
+         }
+         Node::Math(val) => node::Node::CodeBlock(CodeBlock::new(
+             val.value.into(),
+-            None,
++            Some("math".into()),
+             style,
+             highlight_theme,
+         )),
++        Node::Html(_) if style.normalized_html => node::Node::Unknown,
+         Node::Html(val) => match super::html::parse(&val.value, cx) {
+             Ok(el) => el,
+             Err(err) => {
+--- a/src/history.rs
++++ b/src/history.rs
+@@ -91,6 +91,13 @@
+         self.version
+     }
+ 
++    pub(crate) fn begin_edit(&mut self, moved: bool) {
++        if !self.grouping && (moved || !self.redos.is_empty()) {
++            self.version += 1;
++        }
++        self.redos.clear();
++    }
++
+     /// Get the current version number.
+     pub fn version(&self) -> usize {
+         self.version
+--- a/src/text/text_view.rs
++++ b/src/text/text_view.rs
+@@ -96,6 +96,7 @@
+     style: StyleRefinement,
+     selectable: bool,
+     scrollable: bool,
++    show_scrollbar: bool,
+     code_block_actions: Option<Arc<CodeBlockActionsFn>>,
+ }
+ 
+@@ -430,6 +431,7 @@
+             state,
+             selectable: false,
+             scrollable: false,
++            show_scrollbar: true,
+             code_block_actions: None,
+         }
+     }
+@@ -461,6 +463,7 @@
+             raw: html,
+             selectable: false,
+             scrollable: false,
++            show_scrollbar: true,
+             code_block_actions: None,
+         }
+     }
+@@ -496,6 +499,17 @@
+     /// Set the text view to be selectable, default is false.
+     pub fn selectable(mut self, selectable: bool) -> Self {
+         self.selectable = selectable;
++        self
++    }
++
++    /// Use this list's own measured rows for a scrollbar outside the text column.
++    pub fn scroll_handle(&self, cx: &App) -> ListState {
++        self.state.read(cx).list_state.clone()
++    }
++
++    /// Independently hide the scrollbar while keeping the virtual list scrollable.
++    pub fn show_scrollbar(mut self, show: bool) -> Self {
++        self.show_scrollbar = show;
+         self
+     }
+ 
+@@ -662,7 +676,7 @@
+                 state: self.state.clone(),
+             })
+             .refine_style(&self.style)
+-            .vertical_scrollbar(list_state)
++            .when(self.show_scrollbar, |el| el.vertical_scrollbar(list_state))
+             .into_any_element();
+         let layout_id = el.request_layout(window, cx);
+         (layout_id, el)
+--- a/src/text/format/html.rs
++++ b/src/text/format/html.rs
+@@ -446,7 +446,7 @@
+             local_name!("ul") | local_name!("ol") => {
+                 let ordered = name.local == local_name!("ol");
+                 let children = consume_children_nodes(node, paragraph, cx);
+-                Some(node::Node::List { children, ordered })
++                Some(node::Node::List { children, ordered, start: 1 })
+             }
+             local_name!("li") => {
+                 let mut children = vec![];
+--- a/src/input/indent.rs
++++ b/src/input/indent.rs
+@@ -115,7 +115,7 @@
+         text_style: &TextStyle,
+         window: &mut Window,
+     ) -> Option<Path<Pixels>> {
+-        if !state.mode.has_indent_guides() {
++        if !state.shows_indent_guides() {
+             return None;
+         }
+ 
+@@ -129,6 +129,7 @@
+         let mut offset_y = last_layout.visible_top;
+         let mut last_indents = vec![];
+         for ix in visible_range {
++            if state.text_wrapper.lines.get(ix).is_some_and(|l| l.hidden) { continue; }
+             let line = state.text.slice_line(ix);
+             let Some(line_layout) = last_layout.line(ix) else {
+                 continue;
+@@ -159,7 +160,7 @@
+                 current_indents = last_indents.clone();
+             }
+ 
+-            offset_y += line_layout.wrapped_lines.len() * line_height;
++            offset_y += line_layout.size(line_height).height;
+             last_indents = current_indents;
+         }
+ 
+@@ -170,6 +171,11 @@
+ }
+ 
+ impl InputState {
++    /// A custom Markdown renderer owns its own gutters and quote rules.
++    pub fn shows_indent_guides(&self) -> bool {
++        self.line_renderer.is_none() && self.mode.has_indent_guides()
++    }
++
+     /// Set whether to show indent guides in code editor mode, default is true.
+     ///
+     /// Only for [`InputMode::CodeEditor`] mode.
+--- a/src/styled.rs
++++ b/src/styled.rs
+@@ -366,6 +366,9 @@
+ 
+ /// A trait for defining element that can be selected.
+ pub trait Selectable: Sized {
++    /// Only a trigger for an open popup should suppress its own tooltip.
++    fn popover_open(self, _: bool) -> Self { self }
++
+     /// Set the selected state of the element.
+     fn selected(self, selected: bool) -> Self;
+ 
+--- a/src/button/button.rs
++++ b/src/button/button.rs
+@@ -379,6 +379,11 @@
+ }
+ 
+ impl Selectable for Button {
++    fn popover_open(mut self, open: bool) -> Self {
++        if open { self.tooltip = None; }
++        self
++    }
++
+     fn selected(mut self, selected: bool) -> Self {
+         self.selected = selected;
+         self
+@@ -515,7 +520,7 @@
+                         let hover_style = style.hovered(self.outline, cx);
+                         this.bg(hover_style.bg)
+                             .border_color(hover_style.border)
+-                            .text_color(crate::red_400())
++                            .text_color(hover_style.fg)
+                     })
+                     .active(|this| {
+                         let active_style = style.active(self.outline, cx);
+--- a/src/popover.rs
++++ b/src/popover.rs
+@@ -79,7 +79,7 @@
+     {
+         self.trigger = Some(Box::new(|is_open, _, _| {
+             let selected = trigger.is_selected();
+-            trigger.selected(selected || is_open).into_any_element()
++            trigger.popover_open(is_open).selected(selected || is_open).into_any_element()
+         }));
+         self
+     }
+--- a/src/input/popovers/context_menu.rs
++++ b/src/input/popovers/context_menu.rs
+@@ -14,5 +14,6 @@
+ /// Context menu for mouse right clicks.
+ pub(crate) struct MouseContextMenu {
+-    editor: Entity<InputState>,
++    // InputState owns this menu. Never keep a discarded input alive.
++    editor: gpui::WeakEntity<InputState>,
+     menu: Entity<PopupMenu>,
+     mouse_position: Point<Pixels>,
+@@ -103,5 +104,5 @@
+
+             Self {
+-                editor,
++                editor: editor.downgrade(),
+                 menu,
+                 mouse_position: Point::default(),
+@@ -120,5 +121,5 @@
+     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+         self.open = false;
+-        self.editor.update(cx, |this, cx| {
++        let _ = self.editor.update(cx, |this, cx| {
+             this.focus(window, cx);
+         });
+--- a/src/input/state.rs
++++ b/src/input/state.rs
+@@ -258,6 +258,13 @@
+     }
+ }
+ 
++/// Optional host transformations for committed input only.
++pub enum FilteredInput {
++    Replace(String),
++    Pair(&'static str),
++    SkipCloser,
++}
++
+ /// InputState to keep editing state of the [`super::Input`].
+ pub struct InputState {
+     pub(super) focus_handle: FocusHandle,
+@@ -328,6 +335,9 @@
+     pub(super) hover_definition: HoverDefinition,
+ 
+     pub lsp: Lsp,
++    /// Transform user input before history records it. Excludes undo, IME and host edits.
++    pub edit_filter: Option<fn(&InputState, Range<usize>, &str) -> Option<FilteredInput>>,
++    pub typed_text: bool,
+ 
+     /// A flag to indicate if we have a pending update to the text.
+     ///
+@@ -425,6 +435,8 @@
+             lsp: Lsp::default(),
+             diagnostic_popover: None,
+             context_menu: None,
++            edit_filter: None,
++            typed_text: false,
+             mouse_context_menu,
+             completion_inserting: false,
+             hover_popover: None,
+@@ -553,6 +565,20 @@
+             self.code_tokens = tokens;
+             cx.notify();
+         }
++    }
++
++    pub fn code_language(&self) -> &str {
++        match &self.mode {
++            InputMode::CodeEditor { language, .. } => language.as_ref(),
++            _ => "",
++        }
++    }
++
++    pub fn inside_literal(&self, at: usize) -> bool {
++        if let InputMode::CodeEditor { highlighter, .. } = &self.mode {
++            return highlighter.borrow().as_ref().is_some_and(|h| h.inside_literal(at));
++        }
++        false
+     }
+ 
+     pub fn code_styles(
+@@ -663,6 +689,28 @@
+     /// Start a new undo stack when the host switches documents.
+     pub fn reset_history(&mut self) {
+         self.history.clear();
++    }
++
++    fn remember_carets(&mut self, before: usize, after: usize) {
++        if let Some(change) = self.history.last_change_mut() {
++            change.carets = u32::try_from(before).ok().zip(u32::try_from(after).ok());
++        }
++    }
++
++    /// Replace a byte range as one undo step and restore both byte carets on replay.
++    pub fn apply_structural_edit(
++        &mut self,
++        range: Range<usize>,
++        text: &str,
++        caret: usize,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        if self.disabled || !self.text.valid_bytes(&range) { return; }
++        let before = self.cursor();
++        self.apply_document_edit(self.range_to_utf16(&range), text, window, cx);
++        self.move_to(caret, None, cx);
++        self.remember_carets(before, self.cursor());
+     }
+ 
+     /// Apply a host command without enabling keyboard input or resetting undo.
+@@ -1754,6 +1802,9 @@
+             for change in changes {
+                 let range_utf16 = self.range_to_utf16(&change.new_range.into());
+                 self.replace_text_in_range_silent(Some(range_utf16), &change.old_text, window, cx);
++                if let Some((at, _)) = change.carets {
++                    self.move_to(at as usize, None, cx);
++                }
+             }
+         }
+         self.history.ignore = false;
+@@ -1765,6 +1816,9 @@
+             for change in changes {
+                 let range_utf16 = self.range_to_utf16(&change.old_range.into());
+                 self.replace_text_in_range_silent(Some(range_utf16), &change.new_text, window, cx);
++                if let Some((_, at)) = change.carets {
++                    self.move_to(at as usize, None, cx);
++                }
+             }
+         }
+         self.history.ignore = false;
+@@ -1927,7 +1981,7 @@
+     pub fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+         self.clear_inline_completion(cx);
+ 
+-        let offset = offset.clamp(0, self.text.len());
++        let offset = self.text.floor_char_boundary(offset.min(self.text.len()));
+         if self.selection_reversed {
+             self.selected_range.start = offset
+         } else {
+@@ -1978,15 +2032,14 @@
+ 
+     #[inline]
+     pub(super) fn range_from_utf16(&self, range_utf16: &Range<usize>) -> Range<usize> {
+-        self.offset_from_utf16(range_utf16.start)..self.offset_from_utf16(range_utf16.end)
++        let start = self.offset_from_utf16(range_utf16.start);
++        start..self.offset_from_utf16(range_utf16.end).max(start)
+     }
+ 
+     pub(super) fn previous_boundary(&self, offset: usize) -> usize {
+         let mut offset = self.text.clip_offset(offset.saturating_sub(1), Bias::Left);
+-        if let Some(ch) = self.text.char_at(offset) {
+-            if ch == '\r' {
+-                offset -= 1;
+-            }
++        if self.text.char_at(offset) == Some('\n') && self.text.char_before(offset) == Some('\r') {
++            offset = offset.saturating_sub(1);
+         }
+ 
+         offset
+@@ -2286,6 +2339,28 @@
+             }))
+             .unwrap_or(self.selected_range.into());
+ 
++        if !self.text.valid_bytes(&range) { return; }
++        let filtered = if range_utf16.is_none() && self.ime_marked_range.is_none() && !self.history.ignore {
++            self.edit_filter.and_then(|filter| filter(self, range.clone(), new_text))
++        } else {
++            None
++        };
++        let mut pair = false;
++        let new_text = match filtered.as_ref() {
++            Some(FilteredInput::Replace(text)) => text.as_str(),
++            Some(FilteredInput::Pair(text)) if !self.silent_replace_text => {
++                // Keep a continuous typing run in the same undo group.
++                self.history.begin_edit(false);
++                pair = true;
++                *text
++            }
++            Some(FilteredInput::SkipCloser) if !self.silent_replace_text => {
++                self.move_to(range.start + 1, None, cx);
++                return;
++            }
++            _ => new_text,
++        };
++        self.typed_text = !self.silent_replace_text && !new_text.is_empty() && !new_text.contains('\n');
+         let old_text = self.text.clone();
+         self.text.replace(range.clone(), new_text);
+ 
+@@ -2310,6 +2385,10 @@
+ 
+         self.push_history(&old_text, &range, &new_text);
+         self.history.end_grouping();
++        if pair {
++            new_offset -= 1;
++            self.remember_carets(range.start, new_offset);
++        }
+         if let Some(diagnostics) = self.mode.diagnostics_mut() {
+             diagnostics.reset(&self.text)
+         }
+@@ -2355,6 +2434,7 @@
+             }))
+             .unwrap_or(self.selected_range.into());
+ 
++        if !self.text.valid_bytes(&range) { return; }
+         let old_text = self.text.clone();
+         self.text.replace(range.clone(), new_text);
+ 
+@@ -2381,11 +2461,19 @@
+             self.ime_marked_range = None;
+         } else {
+             self.ime_marked_range = Some((range.start..range.start + new_text.len()).into());
++            // AppKit gives a UTF-16 range relative to the *new marked string*,
++            // independent of the document prefix and of the old replacement length.
++            let end = range.start + new_text.len();
++            let marked = self.text.slice(range.start..end);
++            let absolute = |units: usize| {
++                range.start + marked.utf16_to_byte_idx(units.min(marked.len_utf16()))
++            };
+             self.selected_range = new_selected_range_utf16
+-                .as_ref()
+-                .map(|range_utf16| self.range_from_utf16(range_utf16))
+-                .map(|new_range| new_range.start + range.start..new_range.end + range.end)
+-                .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len())
++                .map(|selection| {
++                    let start = absolute(selection.start);
++                    start..absolute(selection.end).max(start)
++                })
++                .unwrap_or(end..end)
+                 .into();
+         }
+         self.mode.update_auto_grow(&self.text_wrapper);
+--- a/src/input/lsp/completions.rs
++++ b/src/input/lsp/completions.rs
+@@ -103,7 +103,46 @@
+     }
+ }
+ 
++/// A host-resolved edit in UTF-8 bytes, with a caret relative to the inserted text.
++pub struct CompletionEdit {
++    pub label: String,
++    pub detail: String,
++    pub range: Range<usize>,
++    pub text: String,
++    pub caret: usize,
++}
++
+ impl InputState {
++    pub fn show_completions(&mut self, edits: Vec<CompletionEdit>, viewport: Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>, window: &mut Window, cx: &mut Context<Self>) {
++        let menu = CompletionMenu::new(cx.entity(), window, cx);
++        menu.update(cx, |menu, cx| {
++            let mut items = Vec::with_capacity(edits.len());
++            for edit in edits {
++                menu.edits.push((edit.range, edit.text, edit.caret));
++                items.push(CompletionItem {
++                    label: edit.label,
++                    detail: (!edit.detail.is_empty()).then_some(edit.detail),
++                    ..Default::default()
++                });
++            }
++            menu.viewport = Some(viewport);
++            menu.revision = self.code_revision();
++            menu.show(self.cursor(), items, window, cx);
++        });
++        self.context_menu = Some(ContextMenu::Completion(menu));
++        cx.notify();
++    }
++
++    pub fn completion_visible(&self, cx: &gpui::App) -> bool {
++        matches!(&self.context_menu, Some(ContextMenu::Completion(menu)) if menu.read(cx).is_open())
++    }
++
++    pub fn dismiss_completions(&mut self, cx: &mut Context<Self>) {
++        if matches!(self.context_menu, Some(ContextMenu::Completion(_))) {
++            self.hide_context_menu(cx);
++        }
++    }
++
+     pub(crate) fn handle_completion_trigger(
+         &mut self,
+         range: &Range<usize>,
+--- a/src/input/popovers/completion_menu.rs
++++ b/src/input/popovers/completion_menu.rs
+@@ -8,7 +8,7 @@
+ };
+ use lsp_types::{CompletionItem, CompletionTextEdit};
+ 
+-const MAX_MENU_WIDTH: Pixels = px(320.);
++const MAX_MENU_WIDTH: Pixels = px(560.);
+ const MAX_MENU_HEIGHT: Pixels = px(240.);
+ const POPOVER_GAP: Pixels = px(4.);
+ 
+@@ -18,13 +18,12 @@
+         self, InputState, RopeExt,
+         popovers::{editor_popover, render_markdown},
+     },
+-    label::Label,
+     list::{List, ListDelegate, ListEvent, ListState},
+ };
+ 
+ struct ContextMenuDelegate {
+     query: SharedString,
+-    menu: Entity<CompletionMenu>,
++    menu: gpui::WeakEntity<CompletionMenu>,
+     items: Vec<Rc<CompletionItem>>,
+     selected_ix: usize,
+ }
+@@ -102,6 +101,8 @@
+ 
+         h_flex()
+             .id(self.ix)
++            .w_full()
++            .min_w_0()
+             .gap_2()
+             .p_1()
+             .text_xs()
+@@ -113,10 +114,15 @@
+                 this.bg(cx.theme().accent)
+                     .text_color(cx.theme().accent_foreground)
+             })
+-            .child(div().child(StyledText::new(item.label.clone()).with_highlights(highlights)))
++            .child(div().max_w(relative(0.55)).flex_shrink_0().truncate().child(StyledText::new(item.label.clone()).with_highlights(highlights)))
+             .when(item.detail.is_some(), |this| {
+                 this.child(
+-                    Label::new(item.detail.as_deref().unwrap_or("").to_string())
++                    div()
++                        .debug_selector(move || format!("completion-detail-{}", self.ix))
++                        .flex_1()
++                        .min_w_0()
++                        .truncate()
++                        .child(item.detail.as_deref().unwrap_or("").to_string())
+                         .text_color(cx.theme().muted_foreground)
+                         .when(deprecated, |this| this.line_through())
+                         .italic(),
+@@ -160,8 +166,8 @@
+             return;
+         };
+ 
+-        self.menu.update(cx, |this, cx| {
+-            this.select_item(&item, window, cx);
++        let _ = self.menu.update(cx, |this, cx| {
++            this.select_item(self.selected_ix, &item, window, cx);
+         });
+     }
+ }
+@@ -169,9 +175,13 @@
+ /// A context menu for code completions and code actions.
+ pub struct CompletionMenu {
+     offset: usize,
+-    editor: Entity<InputState>,
++    editor: gpui::WeakEntity<InputState>,
++    pub(crate) edits: Vec<(std::ops::Range<usize>, String, usize)>,
++    pub(crate) revision: u64,
+     list: Entity<ListState<ContextMenuDelegate>>,
+     open: bool,
++    pub(crate) viewport: Option<Rc<std::cell::Cell<Bounds<Pixels>>>>,
++    width: Pixels,
+     bounds: Bounds<Pixels>,
+ 
+     /// The offset of the first character that triggered the completion.
+@@ -193,7 +203,7 @@
+             let view = cx.entity();
+             let menu = ContextMenuDelegate {
+                 query: SharedString::default(),
+-                menu: view,
++                menu: view.downgrade(),
+                 items: vec![],
+                 selected_ix: 0,
+             };
+@@ -215,26 +225,42 @@
+ 
+             Self {
+                 offset: 0,
+-                editor,
++                editor: editor.downgrade(),
++                edits: vec![],
++                revision: 0,
+                 list,
+                 open: false,
+                 trigger_start_offset: None,
+                 query: SharedString::default(),
++                viewport: None,
++                width: px(320.),
+                 bounds: Bounds::default(),
+                 _subscriptions,
+             }
+         })
+     }
+ 
+-    fn select_item(&mut self, item: &CompletionItem, window: &mut Window, cx: &mut Context<Self>) {
++    fn select_item(&mut self, ix: usize, item: &CompletionItem, window: &mut Window, cx: &mut Context<Self>) {
+         let offset = self.offset;
+         let item = item.clone();
+         let mut range = self.trigger_start_offset.unwrap_or(self.offset)..self.offset;
+ 
+         let editor = self.editor.clone();
++        let revision = self.revision;
++        let edit = self.edits.get(ix).cloned();
+ 
+         cx.spawn_in(window, async move |_, cx| {
+             editor.update_in(cx, |editor, window, cx| {
++                if let Some((range, text, caret)) = edit {
++                    if editor.code_revision() == revision && editor.cursor() == offset && !editor.disabled {
++                        let Some(at) = range.start.checked_add(caret) else { return };
++                        editor.apply_structural_edit(range, &text, at, window, cx);
++                        // A completed call should request signature help just like typing '('.
++                        editor.typed_text = editor.text.char_before(editor.cursor()) == Some('(');
++                        editor.focus(window, cx);
++                    }
++                    return;
++                }
+                 editor.completion_inserting = true;
+ 
+                 let mut new_text = item.label.clone();
+@@ -282,7 +308,6 @@
+             return false;
+         }
+ 
+-        cx.propagate();
+         if action.partial_eq(&input::Enter { secondary: false }) {
+             self.on_action_enter(window, cx);
+         } else if action.partial_eq(&input::Escape) {
+@@ -295,6 +320,7 @@
+             return false;
+         }
+ 
++        cx.stop_propagation();
+         true
+     }
+ 
+@@ -302,7 +328,7 @@
+         let Some(item) = self.list.read(cx).delegate().selected_item().cloned() else {
+             return;
+         };
+-        self.select_item(&item, window, cx);
++        self.select_item(self.list.read(cx).delegate().selected_ix, &item, window, cx);
+     }
+ 
+     fn on_action_escape(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+@@ -328,6 +354,10 @@
+     /// Hide the completion menu and reset the trigger start offset.
+     pub(crate) fn hide(&mut self, cx: &mut Context<Self>) {
+         self.open = false;
++        self.edits.clear();
++        // List confirmation still holds a mutable borrow of the delegate.
++        let list = self.list.clone();
++        cx.defer(move |cx| list.update(cx, |list, _| list.delegate_mut().items.clear()));
+         self.trigger_start_offset = None;
+         cx.notify();
+     }
+@@ -360,6 +390,12 @@
+                 .map(|(ix, _)| ix)
+                 .unwrap_or(0);
+ 
++            // Size once per result set. Avoid shaping every off-screen signature.
++            if let Some(item) = items.get(longest_ix) {
++                let columns = item.label.len() + item.detail.as_ref().map_or(0, String::len);
++                self.width = (px(44.) + window.rem_size() * (0.54 * columns as f32))
++                    .clamp(px(320.), MAX_MENU_WIDTH);
++            }
+             this.delegate_mut().query = self.query.clone();
+             this.delegate_mut().set_items(items);
+             this.set_selected_index(Some(IndexPath::new(0)), window, cx);
+@@ -370,7 +406,8 @@
+     }
+ 
+     fn origin(&self, cx: &App) -> Option<Point<Pixels>> {
+-        let editor = self.editor.read(cx);
++        let handle = self.editor.upgrade()?;
++        let editor = handle.read(cx);
+         let Some(last_layout) = editor.last_layout.as_ref() else {
+             return None;
+         };
+@@ -378,7 +415,7 @@
+             return None;
+         };
+ 
+-        let scroll_origin = self.editor.read(cx).scroll_handle.offset();
++        let scroll_origin = editor.scroll_handle.offset();
+ 
+         Some(
+             scroll_origin + cursor_origin - editor.input_bounds.origin
+@@ -411,8 +448,21 @@
+             .selected_item()
+             .and_then(|item| item.documentation.clone());
+ 
+-        let max_width = MAX_MENU_WIDTH.min(window.bounds().size.width - pos.x);
+-        let abs_pos = self.editor.read(cx).input_bounds.origin + pos;
++        let Some(editor) = self.editor.upgrade() else { return Empty.into_any_element() };
++        let bounds = editor.read(cx).input_bounds;
++        let origin = bounds.origin;
++        let size = window.viewport_size();
++        // The host may pan a much wider text layer behind a clipped editor.
++        let visible = self.viewport.as_ref().map_or(bounds, |v| v.get());
++        let left = visible.left().max(px(0.));
++        let available = (visible.right().min(size.width) - left - px(8.)).max(px(0.));
++        let width = self.width.min(available);
++        let mut pos = pos;
++        pos.x = (origin.x + pos.x).clamp(left, left + (available - width)) - origin.x;
++        if origin.y + pos.y + MAX_MENU_HEIGHT > size.height {
++            pos.y = (pos.y - MAX_MENU_HEIGHT - px(36.)).max(-origin.y);
++        }
++        let abs_pos = origin + pos;
+         let vertical_layout =
+             abs_pos.x + MAX_MENU_WIDTH + POPOVER_GAP + MAX_MENU_WIDTH + POPOVER_GAP
+                 > window.bounds().size.width;
+@@ -429,8 +479,9 @@
+                 .when(vertical_layout, |this| this.flex_col())
+                 .child(
+                     editor_popover("completion-menu", cx)
+-                        .max_w(max_width)
+-                        .min_w(px(120.))
++                        .debug_selector(|| "completion-menu".into())
++                        .w(width)
++                        .flex_shrink_0()
+                         .child(List::new(&self.list).max_h(MAX_MENU_HEIGHT))
+                         .child(
+                             canvas(
+--- a/src/highlighter/highlighter.rs
++++ b/src/highlighter/highlighter.rs
+@@ -70,7 +70,12 @@
+ 
+     fn text(&mut self, node: tree_sitter::Node) -> Self::I {
+         // Predicates must see exactly the captured text, even across chunks.
+-        self.0.slice(node.byte_range()).chunks()
++        let range = node.byte_range();
++        if self.0.valid_bytes(&range) {
++            self.0.slice(range).chunks()
++        } else {
++            self.0.slice(..0).chunks()
++        }
+     }
+ }
+ 
+@@ -155,6 +160,20 @@
+ }
+ 
+ impl SyntaxHighlighter {
++    pub(crate) fn inside_literal(&self, at: usize) -> bool {
++        let Some(tree) = self.tree.as_ref() else { return false };
++        let mut node = tree.root_node().descendant_for_byte_range(at, at);
++        while let Some(n) = node {
++            let kind = n.kind();
++            if n.start_byte() < at && at < n.end_byte() &&
++                (kind.contains("comment") || kind.contains("string") || kind == "char_literal") {
++                return true;
++            }
++            node = n.parent();
++        }
++        false
++    }
++
+     /// Create a new SyntaxHighlighter for HTML.
+     pub fn new(lang: &str) -> Self {
+         match Self::build_combined_injections_query(&lang) {
+@@ -365,7 +384,7 @@
+                     ""
+                 } else {
+                     let (chunk, chunk_byte_ix) = text.chunk(offset);
+-                    &chunk[offset - chunk_byte_ix..]
++                    chunk.get(offset - chunk_byte_ix..).unwrap_or_default()
+                 }
+             },
+             old_tree.as_ref(),
+--- a/src/input/change.rs
++++ b/src/input/change.rs
+@@ -8,6 +8,8 @@
+     pub(crate) old_text: String,
+     pub(crate) new_range: Selection,
+     pub(crate) new_text: String,
++    // Structural edits can end inside the insertion or in a reused suffix.
++    pub(crate) carets: Option<(u32, u32)>,
+     version: usize,
+ }
+ 
+@@ -23,6 +25,7 @@
+             old_text: old_text.to_string(),
+             new_range: new_range.into(),
+             new_text: new_text.to_string(),
++            carets: None,
+             version: 0,
+         }
+     }
+--- a/src/history.rs
++++ b/src/history.rs
+@@ -121,6 +121,10 @@
+         self.undos.push(item);
+     }
+ 
++    pub(crate) fn last_change_mut(&mut self) -> Option<&mut I> {
++        self.undos.last_mut()
++    }
++
+     /// Get the undo stack.
+     pub fn undos(&self) -> &Vec<I> {
+         &self.undos
+--- a/src/input/rope_ext.rs
++++ b/src/input/rope_ext.rs
+@@ -164,6 +164,9 @@
+     /// - If the offset is out of bounds, return None.
+     fn char_at(&self, offset: usize) -> Option<char>;
+ 
++    fn char_before(&self, offset: usize) -> Option<char>;
++    fn valid_bytes(&self, range: &Range<usize>) -> bool;
++
+     /// Get the byte offset from the given line, column [`Position`] (0-based).
+     ///
+     /// The column is in characters.
+@@ -317,7 +320,7 @@
+     fn offset_to_position(&self, offset: usize) -> Position {
+         let point = self.offset_to_point(offset);
+         let line = self.slice_line(point.row);
+-        let offset = line.utf16_to_byte_idx(line.byte_to_utf16_idx(point.column));
++        let offset = line.floor_char_boundary(point.column.min(line.len()));
+         let character = line.slice(..offset).chars().count();
+         Position::new(point.row as u32, character as u32)
+     }
+@@ -340,6 +343,19 @@
+         }
+ 
+         self.get_char(offset).ok()
++    }
++
++    fn char_before(&self, offset: usize) -> Option<char> {
++        if offset == 0 || offset > self.len() || !self.is_char_boundary(offset) {
++            return None;
++        }
++        self.chars_at(offset).reversed().next()
++    }
++
++    fn valid_bytes(&self, range: &Range<usize>) -> bool {
++        // Ropey's is_char_boundary itself panics past the end.
++        range.start <= range.end && range.end <= self.len()
++            && self.is_char_boundary(range.start) && self.is_char_boundary(range.end)
+     }
+ 
+     fn word_range(&self, offset: usize) -> Option<Range<usize>> {
+--- a/src/input/movement.rs
++++ b/src/input/movement.rs
+@@ -45,7 +45,7 @@
+         direction: Option<MoveDirection>,
+         cx: &mut Context<Self>,
+     ) {
+-        let offset = offset.clamp(0, self.text.len());
++        let offset = self.text.floor_char_boundary(offset.min(self.text.len()));
+         self.selected_range = (offset..offset).into();
+         self.scroll_to(offset, direction, cx);
+         self.pause_blink_cursor(cx);
+--- a/src/input/element.rs
++++ b/src/input/element.rs
+@@ -746,8 +746,16 @@
+ 
+                 let start = visible_range_offset.start + offset + range.start;
+                 let sub_line: SharedString = match line {
+-                    Some(text) => text[range.clone()].to_string().into(),
+-                    None => display_text.slice(start..start + range.len()).to_string().into(),
++                    Some(text) => {
++                        let Some(part) = text.get(range.clone()) else { continue };
++                        part.to_string().into()
++                    }
++                    None => {
++                        let end = start.saturating_add(range.len());
++                        if end > display_text.len() { continue; }
++                        let Ok(part) = display_text.try_slice(start..end) else { continue };
++                        part.to_string().into()
++                    }
+                 };
+                 let composing = state.ime_marked_range.as_ref()
+                     .is_some_and(|r| r.start < start + sub_line.len() && r.end > start);

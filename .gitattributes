@@ -1,0 +1,5 @@
+*.sh text eol=lf
+*.py text eol=lf
+
+# Unified diff context lines keep their leading space even on blank lines.
+patches/*.patch text eol=lf whitespace=-blank-at-eol

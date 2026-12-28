@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Alula Abs-3 B2 Glacier Sky</title>
+  <defs>
+    <clipPath id="sq">
+      <rect x="128" y="128" width="768" height="768" rx="176"/>
+    </clipPath>
+    <clipPath id="clip-left">
+      <path d="
+M 318,698
+C 298,656 346,482 448,370
+C 476,340 504,334 514,352
+C 524,370 494,432 452,520
+C 412,604 374,716 338,714
+C 329,713 322,707 318,698 Z
+"/>
+    </clipPath>
+    <clipPath id="clip-right">
+      <path d="
+M 498,308
+C 542,276 614,336 668,468
+C 716,584 732,684 698,712
+C 666,738 594,696 492,630
+C 412,578 326,558 308,538
+C 292,520 326,488 398,504
+C 474,520 572,584 624,616
+C 640,626 644,612 638,592
+C 618,518 576,412 528,348
+C 506,318 484,318 498,308 Z
+"/>
+    </clipPath>
+
+    <!-- Tactile sculpted porcelain-white macOS tile -->
+    <linearGradient id="tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="56%" stop-color="#F6FAFD"/>
+      <stop offset="100%" stop-color="#EAF3F9"/>
+    </linearGradient>
+
+    <radialGradient id="tile-pillow" cx="50%" cy="4%" r="58%" fx="50%" fy="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="tile-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="30%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <!-- Sculpted glossy-satin blue main wing -->
+    <linearGradient id="wing-front" x1="290" y1="280" x2="720" y2="730" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6BC2FF"/>
+      <stop offset="48%" stop-color="#2E96F5"/>
+      <stop offset="100%" stop-color="#1972D2"/>
+    </linearGradient>
+
+    <!-- Frosted translucent ice-blue back wing -->
+    <linearGradient id="wing-back" x1="300" y1="330" x2="520" y2="720" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A5D8FF" stop-opacity="0.82"/>
+      <stop offset="100%" stop-color="#74C0FC" stop-opacity="0.52"/>
+    </linearGradient>
+
+    <filter id="tile-sh" x="-20%" y="-15%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="26" stdDeviation="28" flood-color="#0F172A" flood-opacity="0.16"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
+
+    <!-- Clean tinted blue floating shadow on white porcelain -->
+    <filter id="float-sh" x="-30%" y="-25%" width="160%" height="165%">
+      <feDropShadow dx="0" dy="22" stdDeviation="20" flood-color="#0C4A6E" flood-opacity="0.22"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#0C4A6E" flood-opacity="0.12"/>
+    </filter>
+
+    <filter id="layer-sh" x="-35%" y="-35%" width="170%" height="170%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#0C4A6E" flood-opacity="0.22"/>
+    </filter>
+
+    <filter id="blur-s" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+    <filter id="blur-m" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+  </defs>
+
+  <!-- Neutral preview backdrop -->
+  <rect width="1024" height="1024" fill="#DDE6EC"/>
+
+  <!-- Sculpted white tile -->
+  <g filter="url(#tile-sh)">
+    <rect x="128" y="128" width="768" height="768" rx="176" fill="url(#tile-bg)"/>
+  </g>
+  <g clip-path="url(#sq)">
+    <rect x="128" y="128" width="768" height="768" fill="url(#tile-pillow)"/>
+  </g>
+  <rect x="131" y="131" width="762" height="762" rx="173" fill="none" stroke="url(#tile-rim)" stroke-width="5"/>
+  <rect x="128.5" y="128.5" width="767" height="767" rx="175.5" fill="none" stroke="#64748B" stroke-opacity="0.14" stroke-width="1"/>
+
+  <!-- Abs-3 Folded Light Wing-A in sculpted satin-ceramic blue -->
+  <g filter="url(#float-sh)">
+    <!-- Back frosted translucent ice-blue wing -->
+    <g>
+      <path d="
+M 318,698
+C 298,656 346,482 448,370
+C 476,340 504,334 514,352
+C 524,370 494,432 452,520
+C 412,604 374,716 338,714
+C 329,713 322,707 318,698 Z
+" fill="url(#wing-back)" stroke="#F0F9FF" stroke-opacity="0.92" stroke-width="2"/>
+      <g clip-path="url(#clip-left)">
+        <path d="M 340,664 C 344,578 398,460 476,374" fill="none" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round" filter="url(#blur-m)" opacity="0.34"/>
+        <!-- Soft overlap shadow cast by front blue wing -->
+        <path d="
+M 498,308
+C 542,276 614,336 668,468
+C 716,584 732,684 698,712
+C 666,738 594,696 492,630
+C 412,578 326,558 308,538
+C 292,520 326,488 398,504
+C 474,520 572,584 624,616
+C 640,626 644,612 638,592
+C 618,518 576,412 528,348
+C 506,318 484,318 498,308 Z
+" fill="#082F49" fill-opacity="0.28" transform="translate(0, 18)" filter="url(#blur-s)"/>
+      </g>
+    </g>
+
+    <!-- Front luminous sculpted satin blue sweeping wing-A -->
+    <g filter="url(#layer-sh)">
+      <path d="
+M 498,308
+C 542,276 614,336 668,468
+C 716,584 732,684 698,712
+C 666,738 594,696 492,630
+C 412,578 326,558 308,538
+C 292,520 326,488 398,504
+C 474,520 572,584 624,616
+C 640,626 644,612 638,592
+C 618,518 576,412 528,348
+C 506,318 484,318 498,308 Z
+" fill="url(#wing-front)" stroke="#E0F2FE" stroke-opacity="0.60" stroke-width="1.6"/>
+      <g clip-path="url(#clip-right)">
+        <path d="M 532,324 C 584,350 650,482 690,656" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" filter="url(#blur-m)" opacity="0.22"/>
+        <path d="M 340,520 C 414,518 534,580 654,668" fill="none" stroke="#FFFFFF" stroke-width="15" stroke-linecap="round" filter="url(#blur-m)" opacity="0.18"/>
+      </g>
+    </g>
+  </g>
+</svg>

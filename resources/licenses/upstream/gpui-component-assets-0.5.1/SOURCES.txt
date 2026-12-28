@@ -1,0 +1,2 @@
+LICENSE-APACHE: https://raw.githubusercontent.com/longbridge/gpui-component/0f0ab35233212f8f3277028995caf0c41e13ee6c/LICENSE-APACHE
+LICENSE-Lucide: https://raw.githubusercontent.com/lucide-icons/lucide/main/LICENSE

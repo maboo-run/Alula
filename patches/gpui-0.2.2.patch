@@ -1,0 +1,330 @@
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -846,6 +846,7 @@
+     next_hitbox_id: HitboxId,
+     pub(crate) next_tooltip_id: TooltipId,
+     pub(crate) tooltip_bounds: Option<TooltipBounds>,
++    pub(crate) tooltip_epoch: u64,
+     next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
+     pub(crate) dirty_views: FxHashSet<EntityId>,
+     focus_listeners: SubscriberSet<(), AnyWindowFocusListener>,
+@@ -863,6 +864,7 @@
+     hovered: Rc<Cell<bool>>,
+     pub(crate) needs_present: Rc<Cell<bool>>,
+     pub(crate) last_input_timestamp: Rc<Cell<Instant>>,
++    pub(crate) scroll_wheel_filter: Option<Box<dyn FnMut(&mut crate::ScrollWheelEvent)>>,
+     pub(crate) refreshing: bool,
+     pub(crate) activation_observers: SubscriberSet<(), AnyObserver>,
+     pub(crate) focus: Option<FocusId>,
+@@ -1230,6 +1232,7 @@
+             next_hitbox_id: HitboxId(0),
+             next_tooltip_id: TooltipId::default(),
+             tooltip_bounds: None,
++            tooltip_epoch: 0,
+             dirty_views: FxHashSet::default(),
+             focus_listeners: SubscriberSet::new(),
+             focus_lost_listeners: SubscriberSet::new(),
+@@ -1246,6 +1249,7 @@
+             hovered,
+             needs_present,
+             last_input_timestamp,
++            scroll_wheel_filter: None,
+             refreshing: false,
+             activation_observers: SubscriberSet::new(),
+             focus: None,
+@@ -3576,10 +3580,35 @@
+             .unwrap_or_else(|| action.name().to_string())
+     }
+ 
++    /// Invalidate visible and delayed tips, even when a popup consumes the event.
++    pub fn dismiss_tooltips(&mut self) {
++        self.tooltip_epoch = self.tooltip_epoch.wrapping_add(1);
++        if self.tooltip_bounds.take().is_some() {
++            self.refresh();
++        }
++    }
++
++    /// Whether a tooltip was painted in the last frame.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn has_visible_tooltip(&self) -> bool {
++        self.tooltip_bounds.is_some()
++    }
++
++    /// Normalize wheel input once, before capture and bubble listeners share it.
++    pub fn set_scroll_wheel_filter(
++        &mut self,
++        filter: impl FnMut(&mut crate::ScrollWheelEvent) + 'static,
++    ) {
++        self.scroll_wheel_filter = Some(Box::new(filter));
++    }
++
+     /// Dispatch a mouse or keyboard event on the window.
+     #[profiling::function]
+     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+         self.last_input_timestamp.set(Instant::now());
++        if matches!(event, PlatformInput::MouseDown(_) | PlatformInput::KeyDown(_)) {
++            self.dismiss_tooltips();
++        }
+         // Handlers may set this to false by calling `stop_propagation`.
+         cx.propagate_event = true;
+         // Handlers may set this to true by calling `prevent_default`.
+@@ -3612,7 +3641,10 @@
+                 self.capslock = modifiers_changed.capslock;
+                 PlatformInput::ModifiersChanged(modifiers_changed)
+             }
+-            PlatformInput::ScrollWheel(scroll_wheel) => {
++            PlatformInput::ScrollWheel(mut scroll_wheel) => {
++                if let Some(filter) = &mut self.scroll_wheel_filter {
++                    filter(&mut scroll_wheel);
++                }
+                 self.mouse_position = scroll_wheel.position;
+                 self.modifiers = scroll_wheel.modifiers;
+                 PlatformInput::ScrollWheel(scroll_wheel)
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -2410,7 +2410,9 @@
+         if let Some(scroll_offset) = self.scroll_offset.clone() {
+             let overflow = style.overflow;
+             let allow_concurrent_scroll = style.allow_concurrent_scroll;
+-            let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
++            // A filtered wheel must not be redirected to the perpendicular axis.
++            let restrict_scroll_to_axis =
++                style.restrict_scroll_to_axis || window.scroll_wheel_filter.is_some();
+             let line_height = window.line_height();
+             let hitbox = hitbox.clone();
+             let current_view = window.current_view();
+@@ -2749,6 +2751,7 @@
+             active_tooltip.borrow_mut().take();
+         }
+         Action::ScheduleShow => {
++            let epoch = window.tooltip_epoch;
+             let delayed_show_task = window.spawn(cx, {
+                 let active_tooltip = active_tooltip.clone();
+                 let build_tooltip = build_tooltip.clone();
+@@ -2756,6 +2759,10 @@
+                 async move |cx| {
+                     cx.background_executor().timer(TOOLTIP_SHOW_DELAY).await;
+                     cx.update(|window, cx| {
++                        if window.tooltip_epoch != epoch {
++                            active_tooltip.borrow_mut().take();
++                            return;
++                        }
+                         let new_tooltip =
+                             build_tooltip(window, cx).map(|(view, tooltip_is_hoverable)| {
+                                 let active_tooltip = active_tooltip.clone();
+@@ -2765,6 +2772,10 @@
+                                         mouse_position: window.mouse_position(),
+                                         check_visible_and_update: Rc::new(
+                                             move |tooltip_bounds, window, cx| {
++                                                if window.tooltip_epoch != epoch {
++                                                    clear_active_tooltip(&active_tooltip, window);
++                                                    return false;
++                                                }
+                                                 handle_tooltip_check_visible_and_update(
+                                                     &active_tooltip,
+                                                     tooltip_is_hoverable,
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -546,6 +546,7 @@
+ 
+         for run in runs.iter() {
+             let decoration_changed = if let Some(last_run) = last_run
++                && last_run.font == run.font
+                 && last_run.color == run.color
+                 && last_run.underline == run.underline
+                 && last_run.strikethrough == run.strikethrough
+--- a/src/platform/mac/window.rs
++++ b/src/platform/mac/window.rs
+@@ -125,6 +125,12 @@
+                     sel!(keyUp:),
+                     handle_key_up as extern "C" fn(&Object, Sel, id),
+                 );
++                // This view draws interactive tabs inside a transparent title bar.
++                // Only its explicit drag surface calls performWindowDragWithEvent:.
++                decl.add_method(
++                    sel!(mouseDownCanMoveWindow),
++                    mouse_down_can_move_window as extern "C" fn(&Object, Sel) -> BOOL,
++                );
+                 decl.add_method(
+                     sel!(mouseDown:),
+                     handle_view_event as extern "C" fn(&Object, Sel, id),
+@@ -1606,6 +1612,10 @@
+     YES
+ }
+ 
++extern "C" fn mouse_down_can_move_window(_: &Object, _: Sel) -> BOOL {
++    NO
++}
++
+ extern "C" fn dealloc_window(this: &Object, _: Sel) {
+     unsafe {
+         drop_window_state(this);
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -672,6 +672,7 @@
+     pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
+     pub(crate) dispatch_tree: DispatchTree,
+     pub(crate) scene: Scene,
++    transient_layers: FxHashMap<&'static str, (Range<usize>, f32, Size<Pixels>, f32)>,
+     pub(crate) hitboxes: Vec<Hitbox>,
+     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
+     pub(crate) deferred_draws: Vec<DeferredDraw>,
+@@ -718,6 +719,7 @@
+             mouse_listeners: Vec::new(),
+             dispatch_tree,
+             scene: Scene::default(),
++            transient_layers: FxHashMap::default(),
+             hitboxes: Vec::new(),
+             window_control_hitboxes: Vec::new(),
+             deferred_draws: Vec::new(),
+@@ -743,6 +745,7 @@
+         self.mouse_listeners.clear();
+         self.dispatch_tree.clear();
+         self.scene.clear();
++        self.transient_layers.clear();
+         self.input_handlers.clear();
+         self.tooltip_requests.clear();
+         self.cursor_styles.clear();
+@@ -2434,6 +2437,40 @@
+         result
+     }
+ 
++    /// Paint a transient layer, or fade the preceding frame's drawing after
++    /// its element has been removed. No hitboxes or event handlers are replayed.
++    /// Keys must be unique within the window. Deferred draws are not included.
++    pub fn paint_transient_layer(
++        &mut self,
++        key: &'static str,
++        opacity: f32,
++        child: Option<&mut AnyElement>,
++        cx: &mut App,
++    ) {
++        self.invalidator.debug_assert_paint();
++        let start = self.next_frame.scene.len();
++        let size = self.viewport_size();
++        let scale = self.scale_factor();
++        if let Some(child) = child {
++            self.with_element_opacity(Some(opacity), |window| child.paint(window, cx));
++        } else if let Some((range, previous, old_size, old_scale)) =
++            self.rendered_frame.transient_layers.get(key)
++        {
++            if *previous <= 0. || *old_size != size || *old_scale != scale {
++                return;
++            }
++            self.next_frame.scene.replay_faded(
++                range.clone(),
++                &self.rendered_frame.scene,
++                (opacity / *previous).clamp(0., 1.),
++            );
++        }
++        let end = self.next_frame.scene.len();
++        if end > start {
++            self.next_frame.transient_layers.insert(key, (start..end, opacity, size, scale));
++        }
++    }
++
+     pub(crate) fn with_element_opacity<R>(
+         &mut self,
+         opacity: Option<f32>,
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -120,6 +120,31 @@
+                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
+                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
+                 PaintOperation::EndLayer => self.pop_layer(),
++            }
++        }
++    }
++
++    pub fn replay_faded(&mut self, range: Range<usize>, prev_scene: &Scene, factor: f32) {
++        for operation in &prev_scene.paint_operations[range] {
++            match operation {
++                PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
++                PaintOperation::EndLayer => self.pop_layer(),
++                PaintOperation::Primitive(primitive) => {
++                    let mut item = primitive.clone();
++                    match &mut item {
++                        Primitive::Shadow(s) => s.color.a *= factor,
++                        Primitive::Quad(q) => {
++                            q.background = q.background.opacity(factor);
++                            q.border_color.a *= factor;
++                        }
++                        Primitive::Path(p) => p.color = p.color.opacity(factor),
++                        Primitive::Underline(u) => u.color.a *= factor,
++                        Primitive::MonochromeSprite(s) => s.color.a *= factor,
++                        Primitive::PolychromeSprite(s) => s.opacity *= factor,
++                        Primitive::Surface(_) => continue,
++                    }
++                    self.insert_primitive(item);
++                }
+             }
+         }
+     }
+--- a/src/text_system/line_layout.rs
++++ b/src/text_system/line_layout.rs
+@@ -89,14 +89,12 @@
+                 prev_x = glyph.position.x;
+             }
+         }
+-
+-        if self.len == 1 {
+-            if x > self.width / 2. {
+-                return 1;
+-            } else {
+-                return 0;
+-            }
++
++        // The final glyph has no following origin. Use its actual advance
++        // to choose the nearer UTF-8 boundary, just as for interior glyphs.
++        if x < self.width && x - prev_x <= self.width - x {
++            return prev_index;
+         }
+-
++
+         self.len
+     }
+--- a/src/elements/list.rs
++++ b/src/elements/list.rs
+@@ -467,6 +467,42 @@
+         let offset = summary.height + logical_scroll_top.offset_in_item - drag_offset;
+ 
+         Point::new(px(0.), -offset)
++    }
++
++    /// Scrollbar position and document height for a virtual list whose
++    /// unmeasured rows would otherwise contribute zero to the track.
++    pub fn estimated_scroll_extent(&self, estimate: Pixels) -> (Pixels, Pixels) {
++        let state = self.0.borrow();
++        let top = state.logical_scroll_top();
++        let (before, ..) = state.items.find::<ListItemSummary, _>((), &Count(top.item_ix), Bias::Right);
++        let extent = |s: &ListItemSummary| s.height + estimate * s.unrendered_count as f32;
++        (extent(&before) + top.offset_in_item, extent(state.items.summary()))
++    }
++
++    /// Seek using the same per-row estimate as the track, without laying
++    /// out the entire list. At EOF let layout fill the viewport backwards.
++    pub fn scroll_to_estimated(&self, top: Pixels, estimate: Pixels) {
++        struct Target(Pixels, Pixels);
++        impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Target {
++            fn cmp(&self, other: &ListItemSummary, _: ()) -> std::cmp::Ordering {
++                self.0.partial_cmp(&(other.height + self.1 * other.unrendered_count as f32)).unwrap()
++            }
++        }
++        let mut state = self.0.borrow_mut();
++        let Some(bounds) = state.last_layout_bounds else { return };
++        let all = state.items.summary();
++        let limit = all.height + estimate * all.unrendered_count as f32 - bounds.size.height;
++        state.logical_scroll_top = Some(if top <= px(0.) || limit <= px(0.) {
++            ListOffset::default()
++        } else if top >= limit - px(0.5) {
++            ListOffset { item_ix: all.count, offset_in_item: px(0.) }
++        } else {
++            let (before, ..) = state.items.find::<ListItemSummary, _>((), &Target(top, estimate), Bias::Right);
++            ListOffset {
++                item_ix: before.count,
++                offset_in_item: (top - before.height - estimate * before.unrendered_count as f32).max(px(0.)),
++            }
++        });
+     }
+ 
+     /// Return the bounds of the viewport in pixels.

@@ -1,0 +1,32 @@
+{
+  "name": "青竹",
+  "fontSize": 16,
+  "lineHeight": 155,
+  "numberedHeadings": false,
+  "light": {
+    "background": "#FAFCF8",
+    "text": "#253933",
+    "heading": "#164D40",
+    "link": "#036969",
+    "quote": "#526E61",
+    "accent": "#237863",
+    "inlineCode": "#E1EFE5",
+    "tableHeader": "#DDEEE4",
+    "tableBorder": "#A1C4B4",
+    "tableStripe": "#EDF5EF",
+    "highlight": "#F9E4A1"
+  },
+  "dark": {
+    "background": "#15231F",
+    "text": "#DDEBE2",
+    "heading": "#9DE5BD",
+    "link": "#79D6D5",
+    "quote": "#A2BFB1",
+    "accent": "#7AD3B0",
+    "inlineCode": "#2D443B",
+    "tableHeader": "#284438",
+    "tableBorder": "#527966",
+    "tableStripe": "#1C3029",
+    "highlight": "#654F14"
+  }
+}

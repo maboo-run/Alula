@@ -1,0 +1,12 @@
+[package]
+name = "alula-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+alula-platform = { path = "../alula-platform", default-features = false }
+anyhow.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
