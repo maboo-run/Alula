@@ -24,4 +24,18 @@ To keep memory use low during review, Alula handles everyday code navigation wit
 - **Integrated terminal** — Run commands in your current project and keep multiple terminal sessions open.
 - **Markdown editing** — Edit formatted Markdown directly or preview it alongside the source. Edit tables in place, render Mermaid diagrams and math locally, and export to HTML or PDF.
 
+## Installing and updating on macOS
+
+Download the Apple Silicon DMG from [GitHub Releases](https://github.com/maboo-run/Alula/releases/latest), open it, and drag Alula into Applications. To update, save your work and quit Alula before replacing the existing app. Starting with 0.4.7, you can also check for and download updates in **Settings → About**. Installation is still manual.
+
+Apple has not yet notarized Alula. On first launch or after an update, macOS may say it cannot verify the developer. If you've confirmed that the package came from this repository and hasn't been modified, follow [Apple’s instructions](https://support.apple.com/en-us/102445). After trying to open Alula, go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+If you prefer Terminal, you can remove the download quarantine flag from the installed copy of Alula. This applies only to that copy, so the warning may return after an update.
+
+```bash
+xattr -d com.apple.quarantine /Applications/Alula.app
+```
+
+If macOS says the app is damaged or will harm your Mac, stop the installation and do not override the warning.
+
 [Read the user guide (in Chinese)](docs/user-guide.md)

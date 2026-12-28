@@ -24,4 +24,18 @@
 - **内置终端**　在当前项目中运行命令，支持多个终端会话。
 - **Markdown 写作**　实时排版或分栏预览，直接编辑表格，在本地渲染 Mermaid 图表和数学公式，支持导出 HTML 和 PDF。
 
+## macOS 安装与更新
+
+从 [GitHub Releases](https://github.com/maboo-run/Alula/releases/latest) 下载 Apple Silicon 版 DMG，打开后将 Alula 拖入「应用程序」。更新时，先保存工作并退出 Alula，再用新版替换旧版。自 0.4.7 起，也可以在「设置 → 关于」中检查并下载更新，下载后仍需手动安装。
+
+当前版本尚未通过 Apple 公证。首次打开或替换为新版后，macOS 可能提示无法验证开发者。如果已确认安装包来自本仓库且未被篡改，可按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 前往「系统设置 → 隐私与安全性」，点按「仍要打开」。
+
+也可以在终端运行以下命令，移除 Alula 的下载隔离标记。命令只对当前安装的副本生效，更新后可能再次出现提示。
+
+```bash
+xattr -d com.apple.quarantine /Applications/Alula.app
+```
+
+如果 macOS 提示应用已损坏或会损害电脑，请停止安装，不要绕过警告。
+
 [查看使用手册](docs/user-guide.md)
