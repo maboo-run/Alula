@@ -1,5 +1,7 @@
 use super::*;
 use crate::shortcuts;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 impl Workspace {
     pub(super) fn shortcut_settings(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -22,7 +24,7 @@ impl Workspace {
                     .child(
                         gpui_component::checkbox::Checkbox::new("changed-shortcuts")
                             .debug_selector(|| "changed-shortcuts".into())
-                            .label("只看已修改")
+                            .label(tr("只看已修改"))
                             .checked(self.shortcut_changed_only)
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.shortcut_changed_only = !s.shortcut_changed_only;
@@ -31,12 +33,12 @@ impl Workspace {
                     )
                     .child(
                         Button::new("reset-shortcuts").small()
-                            .label("恢复全部默认")
+                            .label(tr("恢复全部默认"))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.settings.shortcuts.clear();
                                 s.save_settings();
                                 if s.settings_save_error.is_none() {
-                                    s.toast("已恢复默认快捷键", cx);
+                                    s.toast(tr("已恢复默认快捷键"), cx);
                                 }
                                 crate::install_menus(&s.shortcut_runtime, cx);
                                 cx.notify();
@@ -47,11 +49,11 @@ impl Workspace {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("点击快捷键进行录制，保存后立即生效。同一动作可绑定两组快捷键，声明、实现和引用支持修饰键加单击，Mac 还可录制触控板重按。"),
+                    .child(tr("点击快捷键进行录制，保存后立即生效。同一动作可绑定两组快捷键，声明、实现和引用支持修饰键加单击，Mac 还可录制触控板重按。")),
             );
         let rows = self
             .shortcut_rows(&query, self.shortcut_changed_only, cx)
-            .unwrap_or_else(|| div().py_4().child("没有匹配的快捷键"));
+            .unwrap_or_else(|| div().py_4().child(tr("没有匹配的快捷键")));
         list.child(rows).into_any_element()
     }
 
@@ -92,13 +94,14 @@ impl Workspace {
             if !query.is_empty()
                 && !settings::matches_query(
                     &query,
-                    &format!(
+                    &tf!(
                         "快捷键 {} {} {} {} {label} {gesture} {second} {alternate} {}",
+                        "Shortcuts {} {} {} {} {label} {gesture} {second} {alternate} {}",
                         action.title,
                         action.group,
                         action.scope,
                         action.id,
-                        if changed { "已修改" } else { "" },
+                        if changed { tr("已修改") } else { "" },
                     ),
                 )
             {
@@ -126,11 +129,11 @@ impl Workspace {
                     .child(div().flex_1().child(format!(
                         "{}{}{}",
                         action.title,
-                        if changed { " · 已修改" } else { "" },
+                        if changed { tr(" · 已修改") } else { "" },
                         if action.available {
                             ""
                         } else {
-                            " · 尚未支持"
+                            tr(" · 尚未支持")
                         }
                     )))
                     .child(
@@ -166,7 +169,7 @@ impl Workspace {
                         Button::new(("reset-shortcut", index))
                             .debug_selector(|| format!("reset-shortcut-{id}"))
                             .small()
-                            .label("恢复默认")
+                            .label(tr("恢复默认"))
                             .disabled(!changed)
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 if shortcuts::reset_action(&mut s.settings.shortcuts, id).is_ok() {
@@ -219,7 +222,7 @@ impl Workspace {
                 self.recording_action = None;
                 self.save_settings();
                 if self.settings_save_error.is_none() {
-                    self.toast("快捷键已保存，立即生效", cx);
+                    self.toast(tr("快捷键已保存，立即生效"), cx);
                 }
                 crate::install_menus(&self.shortcut_runtime, cx);
             }
@@ -255,13 +258,13 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 prompt::card(cx, px(560.))
-                    .child(prompt::heading().child(format!("修改 · {title}")))
+                    .child(prompt::heading().child(tf!("修改 · {title}", "Edit · {title}")))
                     .child(if pointer && cfg!(target_os = "macos") {
-                        "按下组合键，或在下方按住修饰键单击，也可以直接重按触控板。"
+                        tr("按下组合键，或在下方按住修饰键单击，也可以直接重按触控板。")
                     } else if pointer {
-                        "按下组合键，或在录制框内按住修饰键单击。录制时不会执行动作。"
+                        tr("按下组合键，或在录制框内按住修饰键单击。录制时不会执行动作。")
                     } else {
-                        "按下新的组合键。录制时不会执行动作。"
+                        tr("按下新的组合键。录制时不会执行动作。")
                     })
                     .child(
                         div()
@@ -297,9 +300,12 @@ impl Workspace {
                             }),
                     )
                     .child(if names.is_empty() {
-                        "未发现应用内冲突".into()
+                        tr("未发现应用内冲突").into()
                     } else {
-                        format!("已用于：{names}。替换后这些动作将取消绑定。")
+                        tf!(
+                            "已用于：{names}。替换后这些动作将取消绑定。",
+                            "Used by {names}. Replacing will unbind these actions."
+                        )
                     })
                     .child(
                         div()
@@ -309,7 +315,7 @@ impl Workspace {
                                 Button::new("unbind-shortcut")
                                     .debug_selector(|| "unbind-shortcut".into())
                                     .small()
-                                    .label("取消绑定")
+                                    .label(tr("取消绑定"))
                                     .on_click(cx.listener(|s, _, _, cx| s.save_shortcut(true, cx))),
                             )
                             .child(div().flex_1())
@@ -317,7 +323,7 @@ impl Workspace {
                                 Button::new("cancel-shortcut")
                                     .debug_selector(|| "cancel-shortcut".into())
                                     .small()
-                                    .label("取消")
+                                    .label(tr("取消"))
                                     .on_click(cx.listener(|s, _, _, cx| {
                                         s.recording_action = None;
                                         cx.notify();
@@ -329,9 +335,9 @@ impl Workspace {
                                     .small()
                                     .primary()
                                     .label(if names.is_empty() {
-                                        "保存"
+                                        tr("保存")
                                     } else {
-                                        "替换冲突并保存"
+                                        tr("替换冲突并保存")
                                     })
                                     .on_click(
                                         cx.listener(|s, _, _, cx| s.save_shortcut(false, cx)),
@@ -583,7 +589,7 @@ impl Workspace {
                 .iter()
                 .any(|input| input.read(cx).focus_handle(cx).is_focused(window));
             let in_find = self.file_find.read(cx).focus_handle(cx).is_focused(window);
-            let scoped = action.scope != "全局" && action.scope != "文本区域";
+            let scoped = action.scope != tr("全局") && action.scope != tr("文本区域");
             let in_code = matches!(
                 self.page,
                 Page::Code | Page::Changes | Page::History | Page::Compare | Page::Stashes
@@ -637,7 +643,7 @@ impl Workspace {
             "commit" | "stash" | "branch" | "push" | "pull" | "fetch" | "stage" | "unstage"
         );
         if self.plain_folder && (git_action || matches!(id, "rebuildIndex" | "blame")) {
-            self.status = "普通文件夹未启用 Git 和符号索引".into();
+            self.status = tr("普通文件夹未启用 Git 和符号索引").into();
             cx.notify();
             return true;
         }
@@ -701,7 +707,7 @@ impl Workspace {
             "rebuildIndex" => {
                 if self.snapshot.is_some() {
                     self.start_index();
-                    self.status = "正在更新符号索引…".into();
+                    self.status = tr("正在更新符号索引…").into();
                     cx.notify()
                 }
             }
@@ -796,7 +802,7 @@ impl Workspace {
             "commit" => self.open_commit(w, cx),
             "push" => self.start_transfer(Direction::Push, w, cx),
             "pull" => self.start_transfer(Direction::Pull, w, cx),
-            "fetch" => self.operation("获取", |r| r.fetch().map(|_| ()), cx),
+            "fetch" => self.operation(tr("获取"), |r| r.fetch().map(|_| ()), cx),
             "stage" | "unstage"
                 if self.page == Page::Changes && !self.sidebar_review.checked.is_empty() =>
             {

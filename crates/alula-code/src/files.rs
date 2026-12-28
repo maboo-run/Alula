@@ -1,4 +1,6 @@
 use alula_platform::fs::{BatchReader, FileStamp};
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs::File,
@@ -107,7 +109,7 @@ impl FileScope {
                 None => (&mut include, part),
             };
             let name = path.trim_end_matches('/');
-            ensure!(!name.is_empty(), "请在文件范围中填写文件名或目录");
+            ensure!(!name.is_empty(), tr("请在文件范围中填写文件名或目录"));
             // A basename matches at any depth. Paths are relative to the project.
             let prefix = if name.contains('/') { "" } else { "**/" };
             let suffix = if path.ends_with('/') { "/**" } else { "" };
@@ -119,7 +121,7 @@ impl FileScope {
                 globset::GlobBuilder::new(&pattern)
                     .literal_separator(true)
                     .build()
-                    .with_context(|| format!("文件范围无效：{part}"))?,
+                    .with_context(|| tf!("文件范围无效：{part}", "Invalid file scope: {part}"))?,
             );
         }
         Ok(Self {
@@ -153,10 +155,11 @@ pub fn search_pattern(
         .case_insensitive(!case_sensitive)
         .build()
         .map_err(|e| {
-            anyhow::anyhow!(
+            anyhow::anyhow!(tf!(
                 "搜索表达式无效：{}",
+                "Invalid search expression: {}",
                 e.to_string().lines().last().unwrap_or_default()
-            )
+            ))
         })
 }
 
@@ -348,7 +351,7 @@ fn validate_project_path(path: &Path) -> Result<()> {
     ensure!(
         path.components()
             .all(|c| matches!(c,Component::Normal(n) if !n.eq_ignore_ascii_case(".git"))),
-        "请输入项目内的相对路径，不能包含上级目录或 .git"
+        tr("请输入项目内的相对路径，不能包含上级目录或 .git")
     );
     Ok(())
 }
@@ -358,9 +361,9 @@ pub fn create_project_folder(root: &Path, path: &Path) -> Result<()> {
     validate_project_path(path)?;
     match alula_platform::fs::create_dir(root, path) {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            bail!("该名称已存在，请更换文件夹名")
+            bail!(tr("该名称已存在，请更换文件夹名"))
         }
-        other => other.context("无法创建文件夹"),
+        other => other.context(tr("无法创建文件夹")),
     }
 }
 
@@ -369,7 +372,7 @@ pub fn rename_project_file(root: &Path, old: &Path, new: &Path) -> Result<()> {
     validate_project_path(new)?;
     match alula_platform::fs::rename_file(root, old, new) {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            bail!("该名称已存在，请更换文件名")
+            bail!(tr("该名称已存在，请更换文件名"))
         }
         other => Ok(other?),
     }
@@ -386,9 +389,9 @@ pub fn create_project_file_with_bytes(root: &Path, path: &Path, bytes: &[u8]) ->
     match alula_platform::fs::create_file(root, path) {
         Ok(mut file) => Ok(file.write_all(bytes)?),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-            Err(e).context("该名称已存在，请更换文件名")
+            Err(e).context(tr("该名称已存在，请更换文件名"))
         }
-        Err(e) if e.kind() == ErrorKind::NotFound => bail!("目录不存在，请选择已有目录"),
+        Err(e) if e.kind() == ErrorKind::NotFound => bail!(tr("目录不存在，请选择已有目录")),
         Err(e) => Err(e.into()),
     }
 }
@@ -399,9 +402,17 @@ impl std::fmt::Display for FileTooLarge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         const MIB: usize = 1024 * 1024;
         if self.0 >= MIB && self.0.is_multiple_of(MIB) {
-            write!(f, "文件超过 {} MiB 读取上限", self.0 / MIB)
+            f.write_str(&tf!(
+                "文件超过 {} MiB 读取上限",
+                "File exceeds the {} MiB read limit",
+                self.0 / MIB
+            ))
         } else {
-            write!(f, "文件超过读取上限（{} 字节）", self.0)
+            f.write_str(&tf!(
+                "文件超过读取上限（{} 字节）",
+                "File exceeds the read limit ({} bytes)",
+                self.0
+            ))
         }
     }
 }

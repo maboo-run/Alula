@@ -1,6 +1,8 @@
 //! Selection, detection and command editing share one row per language.
 //! Expanding a command must never opt into an LSP or discard a draft.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::{switch::Switch, tooltip::Tooltip};
 
 fn line() -> Div {
@@ -41,16 +43,16 @@ fn headings(wide: bool, cx: &App) -> Div {
     line()
         .h(rems(2.25))
         .text_color(cx.theme().muted_foreground)
-        .child(name_column().child("语言"))
+        .child(name_column().child(tr("语言")))
         .child(
             sdk_column(wide)
                 .debug_selector(|| "languages-sdk-heading".into())
                 .child("SDK"),
         )
         .when(wide, |d| {
-            d.child(div().flex_1().min_w_0().child("服务器命令"))
+            d.child(div().flex_1().min_w_0().child(tr("服务器命令")))
         })
-        .child(state_column().child("服务状态"))
+        .child(state_column().child(tr("服务状态")))
         .child(
             switch_column()
                 .debug_selector(|| "languages-lsp-heading".into())
@@ -96,7 +98,7 @@ impl Workspace {
         };
         let count = choices.iter().filter(|(key, _)| selected(key)).count();
         let total = choices.len();
-        let header = settings::heading("语言配置", cx)
+        let header = settings::heading(tr("语言配置"), cx)
             .flex()
             .items_center()
             .gap_2()
@@ -104,7 +106,10 @@ impl Workspace {
             .child(
                 div()
                     .debug_selector(move || format!("lsp-count-{count}-{total}"))
-                    .child(format!("LSP 已选 {count} / {total}")),
+                    .child(tf!(
+                        "LSP 已选 {count} / {total}",
+                        "LSP enabled: {count} / {total}"
+                    )),
             )
             .child(div().flex_1())
             .child(
@@ -112,7 +117,7 @@ impl Workspace {
                     .debug_selector(|| "lsp-languages-all".into())
                     .small()
                     .ghost()
-                    .label("全选")
+                    .label(tr("全选"))
                     .on_click(cx.listener(|s, _, _, cx| s.select_languages(None, cx))),
             )
             .child(
@@ -120,7 +125,7 @@ impl Workspace {
                     .debug_selector(|| "lsp-languages-none".into())
                     .small()
                     .ghost()
-                    .label("清空")
+                    .label(tr("清空"))
                     .on_click(
                         cx.listener(|s, _, _, cx| s.select_languages(Some(Default::default()), cx)),
                     ),
@@ -141,7 +146,7 @@ impl Workspace {
                     .when(wide, |d| {
                         d.child(div().flex_1().truncate().child("languages.json"))
                     })
-                    .child(state_column().child("自定义"))
+                    .child(state_column().child(tr("自定义")))
                     .child(switch)
                     .child(div().w(px(24.)))
             };
@@ -183,7 +188,7 @@ impl Workspace {
         let field = installations::fields(key).start;
         let location = self.go.installations.get(&field);
         let label = if self.go.detected.is_none() {
-            "检测中".to_owned()
+            tr("检测中").to_owned()
         } else if let Some(sdk) = location {
             let name = match key {
                 "vue" | "typescript" | "javascript" => "Node.js",
@@ -194,10 +199,10 @@ impl Workspace {
                 Some(version) if !name.is_empty() => format!("{name} {version}"),
                 Some(version) => version.clone(),
                 None if !name.is_empty() => name.to_owned(),
-                None => "已识别".to_owned(),
+                None => tr("已识别").to_owned(),
             }
         } else {
-            "未找到".to_owned()
+            tr("未找到").to_owned()
         };
         sdk_column(wide)
             .id(("sdk-summary", ix))
@@ -236,20 +241,20 @@ impl Workspace {
         let error = self.tool_error(i, cx);
         let muted = cx.theme().muted_foreground;
         let (state, caption, color) = if error.is_some() {
-            ("invalid", "输入有误", cx.theme().danger)
+            ("invalid", tr("输入有误"), cx.theme().danger)
         } else if self.go.detected.is_none() {
-            ("detecting", "检测中", muted)
+            ("detecting", tr("检测中"), muted)
         } else if draft {
-            ("draft", "待应用", cx.theme().primary)
+            ("draft", tr("待应用"), cx.theme().primary)
         } else if field.problem.is_some() {
-            ("unavailable", "需配置", cx.theme().warning)
+            ("unavailable", tr("需配置"), cx.theme().warning)
         } else {
             (
                 "available",
                 if manual.is_some() {
-                    "手动指定"
+                    tr("手动指定")
                 } else {
-                    "自动识别"
+                    tr("自动识别")
                 },
                 cx.theme().success,
             )
@@ -257,7 +262,7 @@ impl Workspace {
         let program = if !field.program.is_empty() {
             &field.program
         } else if manual.is_some() {
-            "自定义命令"
+            tr("自定义命令")
         } else {
             default.split_whitespace().next().unwrap_or(default)
         };
@@ -285,7 +290,10 @@ impl Workspace {
             } else {
                 IconName::ChevronRight
             })
-            .tooltip(format!("{} {label}", if open { "收起" } else { "配置" }))
+            .tooltip(format!(
+                "{} {label}",
+                if open { tr("收起") } else { tr("配置") }
+            ))
             .on_click(cx.listener(move |s, _, w, cx| s.toggle_language(i, w, cx)));
         let row = line()
             .h(rems(2.625))
@@ -343,7 +351,7 @@ impl Workspace {
                 .children(self.tool_error(field, cx));
         }
         editor = editor
-            .child(self.setting_input(i, "LSP 命令", cx))
+            .child(self.setting_input(i, tr("LSP 命令"), cx))
             .children(detail);
         self.reveal_panel(entry.child(editor), ("expanded-language", i))
     }

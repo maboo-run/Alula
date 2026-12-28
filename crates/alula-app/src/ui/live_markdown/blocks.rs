@@ -3,6 +3,7 @@
 use super::columns::{Column, Columns};
 use super::table::{Grid, Selection, Slot};
 use super::*;
+use alula_platform::i18n::tr;
 use gpui_component::input::LineProjection;
 use markdown::mdast::{AlignKind, Table};
 use std::collections::BTreeMap;
@@ -1120,7 +1121,7 @@ impl Blocks {
                 w.paint_quad(row);
                 let icon = self.language_label(start, caret);
                 if icon || *empty {
-                    let text = if icon { "</>" } else { "输入代码…" };
+                    let text = if icon { "</>" } else { tr("输入代码…") };
                     let mut run = w.text_style().to_run(text.len());
                     run.color = if icon {
                         surface.label.opacity(0.82)

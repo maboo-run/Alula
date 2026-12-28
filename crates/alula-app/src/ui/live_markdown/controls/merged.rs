@@ -5,6 +5,7 @@ use crate::ui::live_markdown::{
     figures::html_table::Layout,
     table::{Grid, Slot},
 };
+use alula_platform::i18n::tr;
 use gpui_component::RopeExt;
 
 impl Controls {
@@ -510,7 +511,7 @@ impl Workspace {
             return;
         }
         let change = if self.busy || self.tools.saving || !self.tools.editing || !editor.single() {
-            Err("当前无法输入，请先选择一个单元格")
+            Err(tr("当前无法输入，请先选择一个单元格"))
         } else {
             layout.edit_at(index, &value, editor.input.read(cx).cursor())
         };
@@ -543,7 +544,7 @@ impl Workspace {
         let src = self.reader.read(cx).text();
         if src.len() < start + old.len() || src.slice(start..start + old.len()) != old {
             self.tools.controls = Default::default();
-            self.warn_toast("表格已变化，请重新选择单元格", cx);
+            self.warn_toast(tr("表格已变化，请重新选择单元格"), cx);
             return;
         }
         let (removed, insert) = changed_ranges(old, new);

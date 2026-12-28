@@ -1,6 +1,8 @@
 //! Persistent failures and conflict actions. The repository snapshot is the
 //! authority for unresolved paths, even after a refresh or a failed operation.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 pub(super) enum Failure {
     Git(String),
@@ -66,7 +68,7 @@ impl Workspace {
                     Button::new("failure-log")
                         .debug_selector(|| "failure-log".into())
                         .small()
-                        .label("查看日志")
+                        .label(tr("查看日志"))
                         .on_click(cx.listener(|s, _, w, cx| {
                             s.nav(Page::Settings, cx);
                             s.choose_section(settings::Section::Logs, w, cx);
@@ -76,14 +78,18 @@ impl Workspace {
                 if self.page != Page::Code {
                     return None;
                 }
-                let text = format!("保存失败 · {} · {reason}", path.display());
+                let text = tf!(
+                    "保存失败 · {} · {reason}",
+                    "Save failed · {} · {reason}",
+                    path.display()
+                );
                 let path = path.clone();
                 let generation = self.repo_generation;
                 banner("save-error-banner", cx.theme().danger, text.clone()).child(
                     Button::new("retry-save")
                         .debug_selector(|| "retry-save".into())
                         .small()
-                        .label("重试保存")
+                        .label(tr("重试保存"))
                         .tooltip(text)
                         .disabled(self.busy || self.tools.save_prompt)
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -102,7 +108,7 @@ impl Workspace {
                         .small()
                         .ghost()
                         .icon(IconName::Close)
-                        .tooltip("关闭提示")
+                        .tooltip(tr("关闭提示"))
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.feedback = None;
                             cx.notify();
@@ -136,10 +142,15 @@ impl Workspace {
             .and_then(|p| self.saved_resolution(p))
             .is_some_and(|draft| draft.session.document() == self.content);
         let label = if ready {
-            format!("已保存合并结果，仍需暂存 · {}", current?.display())
+            tf!(
+                "已保存合并结果，仍需暂存 · {}",
+                "Merge result saved. Staging still required · {}",
+                current?.display()
+            )
         } else {
-            format!(
+            tf!(
                 "合并冲突 · {count} 个文件 · {}",
+                "Conflicts · Files: {count} · {}",
                 current.unwrap_or(first).display()
             )
         };
@@ -152,7 +163,7 @@ impl Workspace {
                         Button::new("inspect-conflict")
                             .debug_selector(|| "inspect-conflict".into())
                             .small()
-                            .label("查看冲突")
+                            .label(tr("查看冲突"))
                             .disabled(self.busy || self.tools.saving)
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.open_worktree_line(path.clone(), None, cx);
@@ -169,7 +180,7 @@ impl Workspace {
                             .debug_selector(|| "stage-resolution".into())
                             .primary()
                             .small()
-                            .label("暂存合并结果")
+                            .label(tr("暂存合并结果"))
                             .disabled(self.busy || self.has_any_edits(cx))
                             .on_click(cx.listener(|s, _, _, cx| s.stage_current_resolution(cx))),
                     )
@@ -179,14 +190,14 @@ impl Workspace {
                         .debug_selector(|| "resolve".into())
                         .when(!ready, |b| b.primary())
                         .label(if ready {
-                            "继续编辑"
+                            tr("继续编辑")
                         } else {
-                            "解决冲突…"
+                            tr("解决冲突…")
                         })
                         .small()
                         .disabled(self.busy || self.tools.modified)
                         .when(self.tools.modified, |b| {
-                            b.tooltip("请先处理当前文件的未保存修改")
+                            b.tooltip(tr("请先处理当前文件的未保存修改"))
                         })
                         .on_click(cx.listener(|s, _, _, cx| s.begin_conflict(cx))),
                 )

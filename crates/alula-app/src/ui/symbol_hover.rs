@@ -1,6 +1,7 @@
 //! A passive source preview owns its own task and never drives the navigation
 //! session, the caret, history, language server or candidate popover.
 use super::*;
+use alula_platform::tf;
 use gpui_component::input::RopeExt;
 use navigation::{Intent, SourceId};
 
@@ -73,8 +74,9 @@ fn preview(
     }
     let label = candidates::result_kind(&result);
     let badge = if result.targets.len() > 1 || result.truncated {
-        format!(
+        tf!(
             "{}{} 个{}",
+            "{}{} {}",
             result.targets.len(),
             if result.truncated { "+" } else { "" },
             label

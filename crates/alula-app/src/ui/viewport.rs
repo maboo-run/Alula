@@ -1,6 +1,7 @@
 //! Constrain a whole trackpad gesture to one axis. All reader geometry is
 //! measured from the shaped input, including the current line height.
 use super::*;
+use alula_platform::i18n::tr;
 use gpui_component::input::RopeExt;
 use std::{cell::Cell, rc::Rc};
 
@@ -312,7 +313,7 @@ impl InlineNote {
             r.bounds_for_range(offset..offset, rect, w, cx)
         })?;
         let label: SharedString = if record.uncommitted {
-            "尚未提交".into()
+            tr("尚未提交").into()
         } else {
             format!(
                 "{:.32}  ·  {:.8}  ·  {:.96}",

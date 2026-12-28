@@ -1,5 +1,7 @@
 //! Locate installed toolchains without executing a shell, a compiler or project code.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use std::{collections::BTreeMap, env, process::Command};
 use toolchain::{HOST, env_dir, path_dirs};
 
@@ -50,19 +52,19 @@ fn children(dir: &Path, prefix: &str) -> Vec<PathBuf> {
 /// Resolve installed programs without running them. Virtual environments
 /// need their own bin path even when the interpreter links to a global SDK.
 fn installed_binary(path: &Path, preserve_link: bool) -> Result<(PathBuf, PathBuf)> {
-    ensure!(HOST.executable(path), "请选择具有执行权限的程序文件");
+    ensure!(HOST.executable(path), tr("请选择具有执行权限的程序文件"));
     let tool = if preserve_link {
         path.parent()
-            .context("无法确定程序目录")?
+            .context(tr("无法确定程序目录"))?
             .canonicalize()?
-            .join(path.file_name().context("缺少程序名")?)
+            .join(path.file_name().context(tr("缺少程序名"))?)
     } else {
         path.canonicalize()?
     };
     let root = HOST
         .sdk_root(&tool)
         .filter(|p| p.parent().is_some())
-        .context("无法确定安装根目录")?;
+        .context(tr("无法确定安装根目录"))?;
     Ok((root.to_owned(), tool))
 }
 
@@ -78,12 +80,12 @@ pub fn metadata_root(root: &Path, name: &str) -> Option<PathBuf> {
 
 pub fn go_root(path: &Path) -> Result<PathBuf> {
     let root = if path.is_file() {
-        ensure!(HOST.name(path) == "go", "请选择 Go SDK 目录或 bin/go");
+        ensure!(HOST.name(path) == "go", tr("请选择 Go SDK 目录或 bin/go"));
         installed_binary(path, false)?.0
     } else {
         ensure!(
             path.is_absolute() && path.is_dir(),
-            "请选择 Go SDK 目录或 bin/go"
+            tr("请选择 Go SDK 目录或 bin/go")
         );
         if HOST.is_bin(path, false) {
             path.parent().unwrap_or(path).canonicalize()?
@@ -93,7 +95,7 @@ pub fn go_root(path: &Path) -> Result<PathBuf> {
     };
     ensure!(
         root.join("src/runtime").is_dir(),
-        "SDK 根目录中未找到 src/runtime"
+        tr("SDK 根目录中未找到 src/runtime")
     );
     Ok(root)
 }
@@ -133,25 +135,25 @@ impl Kind {
     pub fn label(self) -> (&'static str, &'static str) {
         match self {
             Python => (
-                "Python · 解释器与虚拟环境",
-                "Python 安装目录或虚拟环境，支持标准库与 site-packages",
+                tr("Python · 解释器与虚拟环境"),
+                tr("Python 安装目录或虚拟环境，支持标准库与 site-packages"),
             ),
             Java => (
                 "Java · JDK",
-                "选择 JDK 根目录或 macOS 的 .jdk 包，用于 JAVA_HOME",
+                tr("选择 JDK 根目录或 macOS 的 .jdk 包，用于 JAVA_HOME"),
             ),
-            Php => ("PHP · PHP CLI", "选择 PHP 安装目录或 PHP CLI 程序"),
+            Php => ("PHP · PHP CLI", tr("选择 PHP 安装目录或 PHP CLI 程序")),
             C => (
-                "C · SDK / 编译器",
-                "选择系统 SDK、头文件目录或 Clang / GCC 安装目录",
+                tr("C · SDK / 编译器"),
+                tr("选择系统 SDK、头文件目录或 Clang / GCC 安装目录"),
             ),
             Rust => (
-                "Rust · 工具链",
-                "选择含 bin/rustc 的工具链目录，可使用已安装的 rust-src",
+                tr("Rust · 工具链"),
+                tr("选择含 bin/rustc 的工具链目录，可使用已安装的 rust-src"),
             ),
             Node => (
                 "JavaScript / TypeScript · Node.js",
-                "选择 Node.js 安装目录或程序，供 JS、TS、Intelephense 和 Pyright 使用",
+                tr("选择 Node.js 安装目录或程序，供 JS、TS、Intelephense 和 Pyright 使用"),
             ),
         }
     }
@@ -194,8 +196,11 @@ impl Kind {
             || (self == Python && python_minor(name).is_some());
         ensure!(
             matches,
-            "请选择对应的 SDK 目录或 {} 可执行文件",
-            self.tools()[0]
+            tf!(
+                "请选择对应的 SDK 目录或 {} 可执行文件",
+                "Choose the SDK folder or {} executable",
+                self.tools()[0]
+            )
         );
         let venv = self == Python
             && path
@@ -207,19 +212,22 @@ impl Kind {
         if self == Java {
             ensure!(
                 HOST.tool(&root, "javac").is_some(),
-                "请选择包含 javac 的 JDK"
+                tr("请选择包含 javac 的 JDK")
             );
         }
         Ok(Installation {
             kind: self,
             root,
-            source: "手动指定",
+            source: tr("手动指定"),
             selected_tool: Some(tool),
         })
     }
 
     pub fn validate(self, path: &Path) -> Result<PathBuf> {
-        ensure!(path.is_absolute() && path.is_dir(), "请选择存在的绝对目录");
+        ensure!(
+            path.is_absolute() && path.is_dir(),
+            tr("请选择存在的绝对目录")
+        );
         let mut root = path.to_path_buf();
         if HOST.is_bin(&root, self == Python) {
             root.pop();
@@ -242,8 +250,11 @@ impl Kind {
         };
         ensure!(
             root.parent().is_some() && (tool || sources),
-            "未找到对应的工具链，请检查目录或 {} 程序",
-            self.tools()[0]
+            tf!(
+                "未找到对应的工具链，请检查目录或 {} 程序",
+                "Toolchain missing. Check the folder or {} executable",
+                self.tools()[0]
+            )
         );
         Ok(root)
     }
@@ -266,7 +277,7 @@ impl Kind {
                     return Some(Installation {
                         kind: self,
                         root,
-                        source: "项目虚拟环境（仅读取源码）",
+                        source: tr("项目虚拟环境（仅读取源码）"),
                         selected_tool: None,
                     });
                 }
@@ -287,7 +298,7 @@ impl Kind {
             if p.is_file() {
                 return self.resolve_tool(p).ok();
             }
-            return inspect(p, "手动指定");
+            return inspect(p, tr("手动指定"));
         }
         for &var in self.envs() {
             if let Some(p) = env::var_os(var)
@@ -340,7 +351,7 @@ impl Kind {
             }
             _ => {}
         }
-        if let Some(s) = dirs.iter().find_map(|p| inspect(p, "系统安装目录")) {
+        if let Some(s) = dirs.iter().find_map(|p| inspect(p, tr("系统安装目录"))) {
             return Some(s);
         }
         for dir in path_dirs() {
@@ -405,7 +416,7 @@ impl Kind {
         if self == Python && cfg!(target_os = "macos") {
             common.push("/Library/Developer/CommandLineTools/usr".into());
         }
-        common.iter().find_map(|p| inspect(p, "常用安装目录"))
+        common.iter().find_map(|p| inspect(p, tr("常用安装目录")))
     }
 }
 
@@ -429,7 +440,7 @@ impl Installation {
     pub(super) fn configure(&self, cmd: &mut Command) -> Result<()> {
         let root = &self.root;
         if let Some(tool) = self.tool() {
-            let bin = tool.parent().context("找不到工具链程序目录")?;
+            let bin = tool.parent().context(tr("找不到工具链程序目录"))?;
             let path = cmd
                 .get_envs()
                 .find(|(k, _)| *k == "PATH")

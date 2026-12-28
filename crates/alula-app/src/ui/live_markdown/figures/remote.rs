@@ -1,6 +1,8 @@
 //! HTTPS transport for document images and user-approved theme fonts.
 //! Use a separate executor so slow hosts don't occupy GPUI's worker pool.
 use crate::ui::HTTP_RUNTIME as RUNTIME;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Result, anyhow, ensure};
 use reqwest::{Client, Url, dns, header, redirect};
 use std::{
@@ -22,16 +24,16 @@ pub(super) fn is_web(raw: &str) -> bool {
 pub(in crate::ui::live_markdown) fn validate(url: &Url) -> Result<()> {
     ensure!(
         url.scheme() == "https" && url.port().is_none(),
-        "网络图片仅支持标准 HTTPS 地址"
+        tr("网络图片仅支持标准 HTTPS 地址")
     );
     ensure!(
         url.username().is_empty() && url.password().is_none(),
-        "图片地址不能包含登录信息"
+        tr("图片地址不能包含登录信息")
     );
     let domain = url.domain().unwrap_or_default().trim_end_matches('.');
     ensure!(
         domain.contains('.') && !domain.ends_with(".local") && !domain.ends_with(".localhost"),
-        "请使用公网图片域名"
+        tr("请使用公网图片域名")
     );
     Ok(())
 }
@@ -70,7 +72,7 @@ impl dns::Resolve for PublicDns {
             let resolved = tokio::net::lookup_host((name.as_str().to_owned(), 0)).await?;
             let mut usable = resolved.filter(|a| public(a.ip())).peekable();
             if usable.peek().is_none() {
-                return Err("没有可用的公网地址".into());
+                return Err(tr("没有可用的公网地址").into());
             }
             Ok(Box::new(usable) as dns::Addrs)
         })
@@ -117,23 +119,23 @@ pub(in crate::ui) async fn theme_font(url: Url) -> Result<Vec<u8>> {
     validate(&url)?;
     RUNTIME
         .as_ref()
-        .map_err(|_| anyhow!("无法加载字体"))?
+        .map_err(|_| anyhow!(tr("无法加载字体")))?
         .spawn(async move {
             timeout(Duration::from_secs(6), async move {
                 let mut response = FONTS
                     .as_ref()
-                    .map_err(|_| anyhow!("无法初始化 HTTPS"))?
+                    .map_err(|_| anyhow!(tr("无法初始化 HTTPS")))?
                     .get(url)
                     .send()
                     .await?;
-                ensure!(response.status().is_success(), "网络字体不可用");
+                ensure!(response.status().is_success(), tr("网络字体不可用"));
                 ensure!(
                     response.content_length().is_none_or(|n| n <= LIMIT as u64),
-                    "字体文件过大"
+                    tr("字体文件过大")
                 );
                 let mut bytes = Vec::new();
                 while let Some(chunk) = response.chunk().await? {
-                    ensure!(bytes.len() + chunk.len() <= LIMIT, "字体文件过大");
+                    ensure!(bytes.len() + chunk.len() <= LIMIT, tr("字体文件过大"));
                     bytes.extend_from_slice(&chunk);
                 }
                 Ok::<_, anyhow::Error>(bytes)
@@ -144,24 +146,26 @@ pub(in crate::ui) async fn theme_font(url: Url) -> Result<Vec<u8>> {
 }
 
 pub(super) async fn fetch(raw: Arc<str>) -> Result<(PathBuf, Vec<u8>)> {
-    let url = Url::parse(&raw).map_err(|_| anyhow!("网络图片地址无效"))?;
+    let url = Url::parse(&raw).map_err(|_| anyhow!(tr("网络图片地址无效")))?;
     validate(&url)?;
     let runtime = RUNTIME
         .as_ref()
-        .map_err(|_| anyhow!("网络图片加载器不可用"))?;
+        .map_err(|_| anyhow!(tr("网络图片加载器不可用")))?;
     runtime
         .spawn(async move {
             let _permit = SLOTS.acquire().await?;
             timeout(Duration::from_secs(15), download(url))
                 .await
-                .map_err(|_| anyhow!("网络图片加载超时"))?
+                .map_err(|_| anyhow!(tr("网络图片加载超时")))?
         })
         .await
-        .map_err(|_| anyhow!("网络图片加载失败"))?
+        .map_err(|_| anyhow!(tr("网络图片加载失败")))?
 }
 
 async fn request(url: &Url) -> Result<reqwest::Response> {
-    let client = CLIENT.as_ref().map_err(|_| anyhow!("无法初始化 HTTPS"))?;
+    let client = CLIENT
+        .as_ref()
+        .map_err(|_| anyhow!(tr("无法初始化 HTTPS")))?;
     client
         .get(url.clone())
         .header(header::ACCEPT, "image/*")
@@ -170,11 +174,11 @@ async fn request(url: &Url) -> Result<reqwest::Response> {
         .map_err(|err| {
             // Avoid exposing signed URLs or query parameters in the document.
             if err.is_timeout() {
-                anyhow!("连接图片服务器超时")
+                anyhow!(tr("连接图片服务器超时"))
             } else if err.is_connect() {
-                anyhow!("无法连接图片服务器，请检查网络和系统代理")
+                anyhow!(tr("无法连接图片服务器，请检查网络和系统代理"))
             } else {
-                anyhow!("网络图片请求失败")
+                anyhow!(tr("网络图片请求失败"))
             }
         })
 }
@@ -204,11 +208,18 @@ async fn download(mut url: Url) -> Result<(PathBuf, Vec<u8>)> {
                 .get(header::LOCATION)
                 .and_then(|h| h.to_str().ok())
                 .and_then(|s| url.join(s).ok())
-                .ok_or_else(|| anyhow!("图片跳转地址无效"))?;
+                .ok_or_else(|| anyhow!(tr("图片跳转地址无效")))?;
             validate(&url)?;
             continue;
         }
-        ensure!(status.is_success(), "图片服务器返回 {}", status.as_u16());
+        ensure!(
+            status.is_success(),
+            tf!(
+                "图片服务器返回 {}",
+                "Image server returned {}",
+                status.as_u16()
+            )
+        );
         let mime = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -221,14 +232,14 @@ async fn download(mut url: Url) -> Result<(PathBuf, Vec<u8>)> {
             .to_ascii_lowercase();
         ensure!(
             mime.is_empty() || mime.starts_with("image/") || mime == "application/octet-stream",
-            "链接未返回图片"
+            tr("链接未返回图片")
         );
         let svg = mime == "image/svg+xml" || url.path().to_ascii_lowercase().ends_with(".svg");
         let limit = if svg { 1024 * 1024 } else { LIMIT };
         let message = if svg {
-            "SVG 超过 1 MiB"
+            tr("SVG 超过 1 MiB")
         } else {
-            "网络图片超过 16 MiB"
+            tr("网络图片超过 16 MiB")
         };
         ensure!(
             response.content_length().unwrap_or(0) <= limit as u64,
@@ -238,7 +249,7 @@ async fn download(mut url: Url) -> Result<(PathBuf, Vec<u8>)> {
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| anyhow!("网络图片传输中断"))?
+            .map_err(|_| anyhow!(tr("网络图片传输中断")))?
         {
             ensure!(chunk.len() <= limit - bytes.len(), message);
             bytes.extend_from_slice(&chunk);
@@ -249,7 +260,7 @@ async fn download(mut url: Url) -> Result<(PathBuf, Vec<u8>)> {
         }
         return Ok((PathBuf::from(if svg { "image.svg" } else { "" }), bytes));
     }
-    anyhow::bail!("图片跳转次数过多")
+    anyhow::bail!(tr("图片跳转次数过多"))
 }
 
 #[cfg(test)]

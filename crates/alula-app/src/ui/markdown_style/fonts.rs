@@ -1,4 +1,5 @@
 //! Convert web fonts to SFNT for GPUI. Registration lasts for this process only.
+use alula_platform::i18n::tr;
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, io::Read};
 pub(super) const LIMIT: usize = 16 * 1024 * 1024;
@@ -48,25 +49,25 @@ fn woff(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn decode(mut data: &[u8]) -> Result<(String, Vec<u8>)> {
-    ensure!((20..=LIMIT).contains(&data.len()), "字体文件大小异常");
+    ensure!((20..=LIMIT).contains(&data.len()), tr("字体文件大小异常"));
     let bytes = match &data[..4] {
         b"wOF2" => {
             ensure!(
                 u32::from_be_bytes(data[16..20].try_into()?) as usize <= LIMIT,
-                "字体解压后过大"
+                tr("字体解压后过大")
             );
             std::panic::catch_unwind(move || woff2_patched::convert_woff2_to_ttf(&mut data))
                 .ok()
                 .and_then(Result::ok)
-                .context("无法解码 WOFF2")?
+                .context(tr("无法解码 WOFF2"))?
         }
-        b"wOFF" => woff(data).context("无法解码 WOFF")?,
+        b"wOFF" => woff(data).context(tr("无法解码 WOFF"))?,
         _ => data.to_vec(),
     };
-    ensure!(bytes.len() <= LIMIT, "字体过大");
+    ensure!(bytes.len() <= LIMIT, tr("字体过大"));
     let face = ttf_parser::Face::parse(&bytes, 0)
         .ok()
-        .context("无效字体")?;
+        .context(tr("无效字体"))?;
     let family = face
         .names()
         .into_iter()
@@ -77,7 +78,7 @@ fn decode(mut data: &[u8]) -> Result<(String, Vec<u8>)> {
                 None
             }
         })
-        .context("字体缺少名称")?;
+        .context(tr("字体缺少名称"))?;
     Ok((family, bytes))
 }
 
@@ -99,7 +100,7 @@ impl Fonts {
         let (name, bytes) = decode(raw)?;
         ensure!(
             self.bytes.iter().map(Vec::len).sum::<usize>() + bytes.len() <= LIMIT * 3,
-            "主题字体过大"
+            tr("主题字体过大")
         );
         self.aliases.insert(alias.to_lowercase(), name);
         self.bytes.push(bytes);

@@ -1,6 +1,7 @@
 //! File navigation uses the workspace inventory. It never reads source files
 //! or mutates the project search query, preview or code index.
 use super::*;
+use alula_platform::i18n::tr;
 use std::{cmp::Reverse, ops::Range};
 
 pub(super) struct Picker {
@@ -19,7 +20,7 @@ pub(super) struct Picker {
 
 impl Picker {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
-        let input = cx.new(|cx| InputState::new(w, cx).placeholder("输入文件名、路径或缩写…"));
+        let input = cx.new(|cx| InputState::new(w, cx).placeholder(tr("输入文件名、路径或缩写…")));
         let subscription = cx.subscribe_in(&input, w, |s, _, event, w, cx| {
             if s.overlay == Overlay::QuickOpen && matches!(event, InputEvent::Change) {
                 s.filter_quick_open(w, cx);
@@ -292,11 +293,11 @@ impl Workspace {
         let picker = &self.quick;
         let count = picker.rows.len();
         let title = if picker.recent {
-            "最近打开"
+            tr("最近打开")
         } else if picker.query.is_empty() {
-            "项目文件"
+            tr("项目文件")
         } else {
-            "匹配文件"
+            tr("匹配文件")
         };
         let card = popover_card(cx)
             .debug_selector(|| "quick-open-card".into())
@@ -321,7 +322,7 @@ impl Workspace {
                     .child(
                         Button::new("close-quick-open")
                             .icon(IconName::Close)
-                            .tooltip("关闭快速打开 (Esc)")
+                            .tooltip(tr("关闭快速打开 (Esc)"))
                             .ghost()
                             .small()
                             .on_click(cx.listener(|s, _, w, cx| s.close_overlay(w, cx))),
@@ -347,7 +348,7 @@ impl Workspace {
                                     .child(format!("{title}  {count}")),
                             ),
                     )
-                    .child("↑ ↓  选择     ↵  打开     Esc  取消"),
+                    .child(tr("↑ ↓  选择     ↵  打开     Esc  取消")),
             )
             .child(
                 div()
@@ -362,13 +363,13 @@ impl Workspace {
                                 .debug_selector(|| "quick-open-empty".into())
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if picker.pending.is_some() {
-                                    "正在匹配文件…"
+                                    tr("正在匹配文件…")
                                 } else if self.root.is_none() {
-                                    "打开项目后可快速查找文件"
+                                    tr("打开项目后可快速查找文件")
                                 } else if self.files.is_empty() {
-                                    "项目中暂无文件"
+                                    tr("项目中暂无文件")
                                 } else {
-                                    "没有匹配的文件"
+                                    tr("没有匹配的文件")
                                 }),
                         )
                     })

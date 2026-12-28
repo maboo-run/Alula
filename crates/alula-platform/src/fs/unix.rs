@@ -1,4 +1,5 @@
 use super::FileStamp;
+use crate::i18n::tr;
 use rustix::fs::{FileType, Mode, OFlags, Stat, fstat, mkdirat, open, openat};
 use std::{
     ffi::OsStr,
@@ -26,7 +27,7 @@ fn regular_file(stat: &Stat) -> Result<FileStamp> {
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "只能打开普通文件",
+            tr("只能打开普通文件"),
         ));
     }
     Ok(FileStamp {
@@ -140,7 +141,7 @@ impl Directory {
         if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "仅支持重命名普通文件",
+                tr("仅支持重命名普通文件"),
             ));
         }
         if from != to {
@@ -153,7 +154,7 @@ impl Directory {
     pub(super) fn rename(&self, _: &OsStr, _: &OsStr) -> Result<()> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "该平台不支持安全重命名",
+            tr("该平台不支持安全重命名"),
         ))
     }
 }

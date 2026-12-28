@@ -1,6 +1,7 @@
 //! Mermaid has separate palettes for mindmap sections, branch labels and
 //! commit symbols. Configure those before measuring the diagram.
 use super::charts;
+use alula_platform::i18n::tr;
 use anyhow::{Result, bail};
 use mermaid_rs_renderer::RenderOptions;
 
@@ -55,7 +56,7 @@ impl Diagram {
         let contrast = if dark { "#0f172a" } else { "#ffffff" };
         match self {
             Self::Standard => return Ok(()),
-            Self::Unknown => bail!("请检查 Mermaid 图表类型"),
+            Self::Unknown => bail!(tr("请检查 Mermaid 图表类型")),
             Self::Mindmap => {
                 let map = &mut options.layout.mindmap;
                 map.root_fill = Some(accents[0].into());

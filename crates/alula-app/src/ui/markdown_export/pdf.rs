@@ -1,6 +1,8 @@
 //! Convert the same Markdown dialect as the reader into selectable, paged text.
 //! Images use their descriptions. Code, formulae and diagrams stay literal.
 use alula_platform::desktop::{PdfStyle, write_pdf};
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Result, ensure};
 use markdown::mdast::Node;
 use std::fs::File;
@@ -46,7 +48,7 @@ impl Runs {
         use PdfStyle::*;
         ensure!(
             depth < 96 && self.bytes <= 4 * 1024 * 1024 && self.items.len() <= 65_536,
-            "PDF 文档层次过深或内容过多"
+            tr("PDF 文档层次过深或内容过多")
         );
         let mut inner = style;
         let mut suffix = "";
@@ -88,8 +90,10 @@ impl Runs {
                 }
                 return Ok(());
             }
-            Node::Image(img) => self.push(Emphasis, &format!("【图片 {}】", img.alt)),
-            Node::ImageReference(img) => self.push(Emphasis, &format!("【图片 {}】", img.alt)),
+            Node::Image(img) => self.push(Emphasis, &tf!("【图片 {}】", "[Image {}]", img.alt)),
+            Node::ImageReference(img) => {
+                self.push(Emphasis, &tf!("【图片 {}】", "[Image {}]", img.alt))
+            }
             Node::FootnoteReference(f) => self.push(Body, &format!("[{}]", f.identifier)),
             Node::FootnoteDefinition(f) => self.push(Strong, &format!("[{}] ", f.identifier)),
             Node::Blockquote(_) => {

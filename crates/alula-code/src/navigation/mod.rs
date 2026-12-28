@@ -1,4 +1,5 @@
 //! Read-only navigation. The UI owns request lifetimes, providers only see a snapshot.
+use alula_platform::i18n::tr;
 mod analysis;
 pub use analysis::{AnalysisCache, Scan};
 pub mod config;
@@ -384,7 +385,7 @@ impl<'a> Search<'a> {
             Intent::Implementations if implementations::supported(self.lang) => {
                 SymbolKind::Reference
             }
-            Intent::Implementations => anyhow::bail!("该语言尚未提供实现分析"),
+            Intent::Implementations => anyhow::bail!(tr("该语言尚未提供实现分析")),
             _ => SymbolKind::Definition,
         };
         let name = self.name.clone();
@@ -522,7 +523,7 @@ pub fn resolve_with_analysis(
     scan: Scan<'_>,
 ) -> Result<Resolution> {
     check_cancel(q.cancel)?;
-    ensure!(q.text.is_char_boundary(q.offset), "光标超出源码范围");
+    ensure!(q.text.is_char_boundary(q.offset), tr("光标超出源码范围"));
     let lang = LanguageId::detect(q.source.path());
     let go_implementation =
         lang == LanguageId::Go && matches!(q.intent, Intent::Implementations | Intent::Interfaces);
@@ -564,7 +565,10 @@ pub fn resolve_with_analysis(
             q.text.len() - q.text[q.offset..].trim_start_matches(is_identifier).len(),
         )
     };
-    ensure!(end > start && end - start <= 1024, "请将光标放在标识符上");
+    ensure!(
+        end > start && end - start <= 1024,
+        tr("请将光标放在标识符上")
+    );
     let name = q.text[start..end].to_string();
     if let Some(index) = index {
         index.check_root(q.source.project_root())?
@@ -572,7 +576,7 @@ pub fn resolve_with_analysis(
     // Very large generated files can be served without building a second
     // in-process syntax tree. Keep the parser and background index bounded.
     if large {
-        ensure!(server.is_some(), "文件超过 8 MiB，请开启 LSP 后跳转");
+        ensure!(server.is_some(), tr("文件超过 8 MiB，请开启 LSP 后跳转"));
     }
     if !large
         && lang == LanguageId::Php
@@ -615,7 +619,7 @@ pub fn resolve_with_analysis(
     if q.intent == Intent::Interfaces {
         ensure!(
             lang == LanguageId::Go && current == Some(SymbolKind::Definition),
-            "请在 Go 具体类型或方法的声明处查找接口"
+            tr("请在 Go 具体类型或方法的声明处查找接口")
         );
     }
     // A user-provided server can support languages without a bundled parser.
@@ -684,7 +688,7 @@ pub fn resolve_with_analysis(
     };
     ensure!(
         linked.is_some() || current.is_some() || custom || large,
-        "当前位置没有可导航的符号"
+        tr("当前位置没有可导航的符号")
     );
     let mut report = None;
     // Keep Vue's component bindings (including mixins, stores and template
@@ -700,7 +704,7 @@ pub fn resolve_with_analysis(
         && let Some(server) = server
     {
         if large && report.is_none() {
-            anyhow::bail!("此文件超过 8 MiB，当前语言无可用的 LSP");
+            anyhow::bail!(tr("此文件超过 8 MiB，当前语言无可用的 LSP"));
         }
         anyhow::bail!("{} · {}", name, server.status());
     }
@@ -815,7 +819,7 @@ pub fn restore_line(
     at: Position,
     digest: [u8; 32],
 ) -> Result<Target> {
-    ensure!(source.git_path().is_some(), "仅支持项目文件书签");
+    ensure!(source.git_path().is_some(), tr("仅支持项目文件书签"));
     let mut found = None;
     let mut ambiguous = false;
     for (row, line) in text.split('\n').enumerate() {
@@ -834,8 +838,8 @@ pub fn restore_line(
         ambiguous |= found.is_some();
         found = Some((position, line));
     }
-    ensure!(!ambiguous, "书签位置已移动，存在多个相同行");
-    let (position, line) = found.context("书签所在行已被修改")?;
+    ensure!(!ambiguous, tr("书签位置已移动，存在多个相同行"));
+    let (position, line) = found.context(tr("书签所在行已被修改"))?;
     Ok(Target {
         role: Role::Definition,
         source,
@@ -854,7 +858,7 @@ pub use outline::{
 
 #[test]
 fn candidate_excerpt_centers_a_late_utf8_token() {
-    let mut line = "变量".repeat(270);
+    let mut line = tr("变量").repeat(270);
     let pos = line.len();
     line.push_str(" 关键方法(参数)");
     assert!(excerpt(&line, pos + 1).contains("关键方法"));

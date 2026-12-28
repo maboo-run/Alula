@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 impl Workspace {
     pub(super) fn load_history(&mut self, append: bool, cx: &mut Context<Self>) {
@@ -50,7 +52,7 @@ impl Workspace {
         let tx = self.sender.clone();
         let wake = self.diff_ready.clone();
         let reader = self.review_reader(&root);
-        self.status = "正在加载提交历史…".into();
+        self.status = tr("正在加载提交历史…").into();
         std::thread::spawn(move || {
             let result = reader(CancellationToken::default()).and_then(|r| {
                 let scope = match scope {
@@ -107,7 +109,7 @@ impl Workspace {
         self.active_compare = Some(target.clone());
         if self.page == Page::Compare && self.comparison.base.is_empty() {
             self.comparison.loading = false;
-            self.comparison.error = Some("没有其他分支或标签可供对比".into());
+            self.comparison.error = Some(tr("没有其他分支或标签可供对比").into());
             cx.notify();
             return;
         }
@@ -193,8 +195,9 @@ impl Workspace {
                         .debug_selector(|| "commit-parents".into())
                         .flex_shrink_0()
                         .text_xs()
-                        .child(format!(
+                        .child(tf!(
                             "父提交  {}",
+                            "Parent  {}",
                             c.parents
                                 .iter()
                                 .map(|id| format!("{id:.8}"))
@@ -240,10 +243,10 @@ impl Workspace {
                 div()
                     .flex()
                     .justify_between()
-                    .child(div().text_lg().child("贮藏"))
+                    .child(div().text_lg().child(tr("贮藏")))
                     .child(
                         Button::new("new-stash")
-                            .label("贮藏当前修改…")
+                            .label(tr("贮藏当前修改…"))
                             .primary()
                             .on_click(
                                 cx.listener(|s, _, w, cx| s.show_dialog(Dialog::Stash, w, cx)),
@@ -273,15 +276,16 @@ impl Workspace {
                                     .flex()
                                     .gap_2()
                                     .child(
-                                        Button::new(("preview", i)).label("预览").small().on_click(
-                                            cx.listener(move |s, _, _, cx| {
+                                        Button::new(("preview", i))
+                                            .label(tr("预览"))
+                                            .small()
+                                            .on_click(cx.listener(move |s, _, _, cx| {
                                                 s.preview_stash(preview.clone(), cx)
-                                            }),
-                                        ),
+                                            })),
                                     )
                                     .child(
                                         Button::new(("apply", i))
-                                            .label("应用")
+                                            .label(tr("应用"))
                                             .small()
                                             .disabled(self.busy)
                                             .on_click(cx.listener(move |s, _, _, cx| {
@@ -295,7 +299,7 @@ impl Workspace {
                                     )
                                     .child(
                                         Button::new(("pop", i))
-                                            .label("应用并移除")
+                                            .label(tr("应用并移除"))
                                             .small()
                                             .disabled(self.busy)
                                             .on_click(cx.listener(move |s, _, _, cx| {
@@ -309,7 +313,7 @@ impl Workspace {
                                     )
                                     .child(
                                         Button::new(("drop", i))
-                                            .label("删除…")
+                                            .label(tr("删除…"))
                                             .small()
                                             .disabled(self.busy)
                                             .on_click(cx.listener(move |s, _, w, cx| {
@@ -318,9 +322,9 @@ impl Workspace {
                                                 let answer = prompt::ask(
                                                     w,
                                                     PromptLevel::Critical,
-                                                    "永久删除这条贮藏？",
+                                                    tr("永久删除这条贮藏？"),
                                                     Some(&id),
-                                                    &["取消", "删除"],
+                                                    &[tr("取消"), tr("删除")],
                                                     cx,
                                                 );
                                                 cx.spawn_in(w, async move |weak, cx| {

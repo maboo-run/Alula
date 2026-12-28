@@ -1,6 +1,8 @@
 //! Run the ancestry query only for the commit under the context menu.
 use super::*;
 use alula_core::{RefKind, Reference};
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::menu::ContextMenuExt;
 
 pub(super) struct Lookup {
@@ -50,7 +52,7 @@ impl Workspace {
             let subject = subject.clone();
             let copy = id.clone();
             let owner = view.clone();
-            let menu = menu.item(PopupMenuItem::new("查看包含此提交的分支").on_click(
+            let menu = menu.item(PopupMenuItem::new(tr("查看包含此提交的分支")).on_click(
                 move |_, w, cx| {
                     let _ = view.update(cx, |s, cx| {
                         if s.repo_generation == generation {
@@ -59,7 +61,7 @@ impl Workspace {
                     });
                 },
             ));
-            source_tools::copy_item(menu, "复制提交号", copy, &owner)
+            source_tools::copy_item(menu, tr("复制提交号"), copy, &owner)
         })
     }
 
@@ -79,7 +81,7 @@ impl Workspace {
         }
         let request = self.branch_request;
         let generation = self.repo_generation;
-        let query = cx.new(|cx| InputState::new(w, cx).placeholder("搜索本地或远程跟踪分支"));
+        let query = cx.new(|cx| InputState::new(w, cx).placeholder(tr("搜索本地或远程跟踪分支")));
         let subscription = cx.subscribe(&query, |s, _, event, cx| {
             if matches!(event, InputEvent::Change)
                 && let Some(lookup) = &mut s.timeline.containing
@@ -152,10 +154,10 @@ impl Workspace {
         let indexes = lookup.matches(cx);
         let count = lookup.branches().len();
         let message = match &lookup.result {
-            None => Some("正在查询分支…".to_owned()),
-            Some(Err(e)) => Some(format!("查询失败 · {e}")),
-            Some(Ok(_)) if count == 0 => Some("没有本地或远程跟踪分支包含此提交".into()),
-            _ if indexes.is_empty() => Some("没有匹配的分支".into()),
+            None => Some(tr("正在查询分支…").to_owned()),
+            Some(Err(e)) => Some(tf!("查询失败 · {e}", "Query failed · {e}")),
+            Some(Ok(_)) if count == 0 => Some(tr("没有本地或远程跟踪分支包含此提交").into()),
+            _ if indexes.is_empty() => Some(tr("没有匹配的分支").into()),
             _ => None,
         };
         let card = popover_card(cx)
@@ -174,7 +176,7 @@ impl Workspace {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("包含此提交的分支"),
+                            .child(tr("包含此提交的分支")),
                     )
                     .child(
                         div()
@@ -184,7 +186,7 @@ impl Workspace {
                             .child(if !matches!(lookup.result, Some(Ok(_))) {
                                 String::new()
                             } else if indexes.len() == count {
-                                format!("{count} 个")
+                                tf!("{count} 个", "{count}")
                             } else {
                                 format!("{} / {count}", indexes.len())
                             }),
@@ -195,7 +197,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::Close)
-                            .tooltip("关闭")
+                            .tooltip(tr("关闭"))
                             .on_click(cx.listener(|s, _, w, cx| s.close_overlay(w, cx))),
                     ),
             )
@@ -228,7 +230,8 @@ impl Workspace {
                                 let local = r.kind == RefKind::Local;
                                 let name = r.name.clone();
                                 let short = branches::short(&name).to_owned();
-                                let tip = format!("查看 {short} 的提交历史");
+                                let tip =
+                                    tf!("查看 {short} 的提交历史", "View history for {short}");
                                 let tint = if local {
                                     cx.theme().primary
                                 } else {
@@ -254,7 +257,7 @@ impl Workspace {
                                             .text_xs()
                                             .bg(tint.opacity(0.12))
                                             .text_color(tint)
-                                            .child(if local { "本地" } else { "远程" }),
+                                            .child(if local { tr("本地") } else { tr("远程") }),
                                     )
                                     .child(
                                         div().flex_1().min_w_0().truncate().text_sm().child(short),
@@ -264,7 +267,7 @@ impl Workspace {
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child("最新提交"),
+                                                .child(tr("最新提交")),
                                         )
                                     })
                                     .child(
@@ -289,7 +292,7 @@ impl Workspace {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("点击分支或按回车查看提交历史，工作区保持不变。"),
+                    .child(tr("点击分支或按回车查看提交历史，工作区保持不变。")),
             );
         self.sheet(card.into_any_element(), cx)
     }

@@ -1,6 +1,7 @@
 //! Preview the exact asset that was painted. Opening or copying an image
 //! never changes the document selection, URL, zoom or source history.
 use super::*;
+use alula_platform::i18n::tr;
 
 pub(in crate::ui::live_markdown) struct Viewer {
     bitmap: figures::Bitmap,
@@ -83,7 +84,7 @@ impl Workspace {
                     .small()
                     .ghost()
                     .icon(IconName::Copy)
-                    .label("复制图片")
+                    .label(tr("复制图片"))
                     .on_click(cx.listener(|s, _, _, cx| {
                         if let Some(viewer) = &s.tools.controls.viewer {
                             viewer.bitmap.copy_image(cx);
@@ -96,7 +97,7 @@ impl Workspace {
                     .small()
                     .ghost()
                     .icon(IconName::Close)
-                    .tooltip("关闭预览 (Esc)")
+                    .tooltip(tr("关闭预览 (Esc)"))
                     .on_click(cx.listener(|s, _, w, cx| s.close_image_preview(w, cx))),
             );
         Some(

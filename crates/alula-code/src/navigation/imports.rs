@@ -2,6 +2,7 @@
 //! Each dialect translates AST nodes into a path plus an exported name. The
 //! common verifier reads through SourceId and checks a real declaration.
 use super::*;
+use alula_platform::i18n::tr;
 use std::path::{Component, PathBuf};
 use tree_sitter::Node;
 
@@ -46,7 +47,12 @@ pub(crate) fn python_files(caller: &Path, module: &str) -> Result<Vec<PathBuf>> 
         }
     };
     if dots > 0 {
-        append(caller.ancestors().nth(dots).context("导入路径超出项目")?);
+        append(
+            caller
+                .ancestors()
+                .nth(dots)
+                .context(tr("导入路径超出项目"))?,
+        );
     } else {
         for dir in caller.ancestors().skip(1) {
             append(dir);

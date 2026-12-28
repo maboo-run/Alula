@@ -1,4 +1,5 @@
 use super::*;
+use alula_platform::i18n::tr;
 use alula_platform::{SavedProject, SavedView};
 use std::collections::HashSet;
 
@@ -154,7 +155,7 @@ impl Workspace {
     ) {
         let active = self.root.as_deref() == Some(path);
         if active && (self.busy || self.has_any_edits(cx)) {
-            self.warn_switch("关闭项目", cx);
+            self.warn_switch(tr("关闭项目"), cx);
             return;
         }
         self.projects.retain(|p| p != path);
@@ -208,7 +209,7 @@ impl Workspace {
                 self.merge = None;
                 self.saved_merges.clear();
                 self.filter.update(cx, |i, cx| i.set_value("", window, cx));
-                self.status = "打开项目，继续阅读".into();
+                self.status = tr("打开项目，继续阅读").into();
             }
         }
         self.save_settings();

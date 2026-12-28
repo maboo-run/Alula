@@ -2,6 +2,7 @@ use super::{
     modules::{Modules, Package, directory},
     *,
 };
+use alula_platform::i18n::tr;
 use std::collections::HashSet;
 
 mod cache;
@@ -648,7 +649,7 @@ impl Provider for Go {
             let decl = own
                 .as_ref()
                 .filter(|d| !d.interface && (d.concrete_type || !d.receiver.is_empty()))
-                .context("请在 Go 具体类型或方法的声明处查找接口")?;
+                .context(tr("请在 Go 具体类型或方法的声明处查找接口"))?;
             cache.scan(search, &local)?;
             return cache.interfaces_for(search, &local, decl).map(Some);
         }
@@ -771,7 +772,7 @@ impl Provider for Go {
                     .iter()
                     .find(|(_, _, d)| d.interface)
                     .map(|(_, _, d)| d)
-                    .context("请从接口、接口方法或可推断类型的调用查找实现")?;
+                    .context(tr("请从接口、接口方法或可推断类型的调用查找实现"))?;
                 if d.receiver.is_empty() {
                     (d.name.clone(), false)
                 } else {

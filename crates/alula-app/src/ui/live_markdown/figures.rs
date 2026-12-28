@@ -1,4 +1,6 @@
 //! Figure rendering shared by TextView and the editable source layout.
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 pub(super) mod grid;
 pub(super) mod html_table;
 mod imports;
@@ -82,7 +84,7 @@ impl Source {
             !text.is_empty()
                 && text.len() <= MAX_DIAGRAM_BYTES
                 && text.lines().count() <= MAX_DIAGRAM_LINES,
-            "图表为空或超出限制"
+            tr("图表为空或超出限制")
         );
         let svg = match self.kind {
             Kind::Image(_) => unreachable!(),
@@ -206,7 +208,7 @@ fn raster_limited(
         (width * scale).ceil() as u32,
         (height * scale).ceil() as u32,
     )
-    .ok_or_else(|| anyhow::anyhow!("图表尺寸无效"))?;
+    .ok_or_else(|| anyhow::anyhow!(tr("图表尺寸无效")))?;
     resvg::render(
         &tree,
         tiny_skia::Transform::from_scale(scale, scale),
@@ -221,7 +223,7 @@ fn raster_limited(
             image::Rgba([c.blue(), c.green(), c.red(), c.alpha()])
         };
     }
-    ensure!(pixels.pixels().any(|p| p[3] > 0), "图表没有可见内容");
+    ensure!(pixels.pixels().any(|p| p[3] > 0), tr("图表没有可见内容"));
     Ok(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
 }
 
@@ -257,7 +259,7 @@ impl Raster {
     async fn render(source: Source) -> Output {
         let downloaded = if matches!(source.kind, Kind::Image(_)) && remote::is_web(&source.code) {
             if !source.base.as_ref().is_some_and(|b| b.remote) {
-                return Err("网络图片预览已关闭或当前视图不支持联网".into());
+                return Err(tr("网络图片预览已关闭或当前视图不支持联网").into());
             }
             Some(remote::fetch(source.code.clone()).await)
         } else {
@@ -270,7 +272,7 @@ impl Raster {
             }
             None => source.rasterize(),
         })
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("解析失败")))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!(tr("解析失败"))))
         .map_err(|err| err.to_string().chars().take(120).collect::<String>().into())
     }
 }
@@ -372,9 +374,9 @@ fn card(kind: Kind, result: Option<&Output>, active: bool, cx: &App) -> AnyEleme
         }
         Some(Err(e)) => panel
             .debug_selector(|| "markdown-diagram-error".into())
-            .child(format!("暂时无法渲染 · {e}"))
+            .child(tf!("暂时无法渲染 · {e}", "Can’t render · {e}"))
             .into_any_element(),
-        None => panel.child("正在排版…").into_any_element(),
+        None => panel.child(tr("正在排版…")).into_any_element(),
     }
 }
 
@@ -408,7 +410,7 @@ pub(in crate::ui) fn preview_image(
     cx: &mut App,
 ) -> AnyElement {
     let Some((index, pic)) = pic else {
-        return div().child("⟦图片⟧").into_any_element();
+        return div().child(tr("⟦图片⟧")).into_any_element();
     };
     let result = picture(&pic.url, base, w, cx);
     #[cfg(test)]
@@ -466,7 +468,7 @@ pub(in crate::ui) fn preview_image(
     let pending = result.is_none();
     let hint = match result {
         Some(Err(e)) => e,
-        _ => "加载中…".into(),
+        _ => tr("加载中…").into(),
     };
     div()
         .debug_selector(move || {
@@ -485,7 +487,11 @@ pub(in crate::ui) fn preview_image(
         .when(!pending, |d| {
             d.border_1()
                 .border_color(cx.theme().danger.opacity(0.28))
-                .child(div().text_color(cx.theme().danger).child("⚠ 图片无法加载"))
+                .child(
+                    div()
+                        .text_color(cx.theme().danger)
+                        .child(tr("⚠ 图片无法加载")),
+                )
         })
         .child(if pic.alt.is_empty() {
             hint.to_string()
@@ -732,9 +738,12 @@ pub(super) fn paint_status(
         theme.muted_foreground
     };
     let label = match (err, inline) {
-        (Some(_), true) => "⚠ 图片失效".to_owned(),
-        (Some(reason), false) => format!("⚠  图片无法加载  ·  {reason}"),
-        _ => "加载图片中…".to_owned(),
+        (Some(_), true) => tr("⚠ 图片失效").to_owned(),
+        (Some(reason), false) => tf!(
+            "⚠  图片无法加载  ·  {reason}",
+            "⚠  Image failed to load  ·  {reason}"
+        ),
+        _ => tr("加载图片中…").to_owned(),
     };
     let mut run = w.text_style().to_run(label.len());
     run.color = color;

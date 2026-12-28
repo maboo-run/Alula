@@ -1,5 +1,6 @@
 //! Platform services. Only the application needs the default desktop feature.
 pub mod fs;
+pub mod i18n;
 pub mod process;
 pub use fs::is_executable;
 

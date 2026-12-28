@@ -1,6 +1,7 @@
 //! Image UI is anchored to painted pixels. The original UTF-8 range remains
 //! untouched until the user confirms an address or finishes a resize.
 use super::*;
+use alula_platform::i18n::tr;
 
 #[derive(Clone)]
 pub(super) struct Target {
@@ -91,10 +92,10 @@ pub(in crate::ui) struct ImagePrompt {
 
 fn validate(raw: &str) -> Result<(), String> {
     if raw.is_empty() || raw.contains(['\r', '\n', '<', '>', '"', '\\']) {
-        return Err("请输入图片地址或选择本地文件".into());
+        return Err(tr("请输入图片地址或选择本地文件").into());
     }
     if raw.contains(':') || raw.starts_with('/') {
-        let url = reqwest::Url::parse(raw).map_err(|_| "请输入 HTTPS 地址或项目内相对路径")?;
+        let url = reqwest::Url::parse(raw).map_err(|_| tr("请输入 HTTPS 地址或项目内相对路径"))?;
         figures::remote::validate(&url).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -118,7 +119,7 @@ impl Workspace {
             .get(range.clone())
             .is_none_or(|s| s.contains(['\r', '\n']))
         {
-            self.status = "请选择单行文字作为图片说明".into();
+            self.status = tr("请选择单行文字作为图片说明").into();
             cx.notify();
             return;
         }
@@ -128,7 +129,8 @@ impl Workspace {
             .or_else(|| self.reader.read(cx).caret_bounds())
             .unwrap_or_else(|| Bounds::new(w.mouse_position(), Size::default()));
         let target = hit.map(|h| h.target);
-        let input = cx.new(|cx| InputState::new(w, cx).placeholder("https://… 或项目内相对路径"));
+        let input =
+            cx.new(|cx| InputState::new(w, cx).placeholder(tr("https://… 或项目内相对路径")));
         input.update(cx, |i, cx| {
             if let Some(t) = &target {
                 i.set_value(t.picture.url.to_string(), w, cx);
@@ -192,7 +194,7 @@ impl Workspace {
             return;
         }
         if !self.can_edit_markdown_text(cx) || self.reader.read(cx).value() != panel.original {
-            self.status = "插入位置已改变，请重新选择图片".into();
+            self.status = tr("插入位置已改变，请重新选择图片").into();
             self.close_image_prompt(w, cx);
             return;
         }
@@ -319,9 +321,9 @@ impl Workspace {
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(if editing {
-                        "图片地址"
+                        tr("图片地址")
                     } else {
-                        "插入图片"
+                        tr("插入图片")
                     }),
             )
             .child(
@@ -349,7 +351,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::Folder)
-                            .label("选择本地图片…")
+                            .label(tr("选择本地图片…"))
                             .on_click(
                                 cx.listener(|s, _, w, cx| s.insert_images(None, None, w, cx)),
                             ),
@@ -359,7 +361,7 @@ impl Workspace {
                         Button::new("image-cancel")
                             .small()
                             .ghost()
-                            .label("取消")
+                            .label(tr("取消"))
                             .on_click(cx.listener(|s, _, w, cx| s.close_image_prompt(w, cx))),
                     )
                     .child(
@@ -367,7 +369,7 @@ impl Workspace {
                             .debug_selector(|| "image-apply".into())
                             .small()
                             .primary()
-                            .label(if editing { "应用" } else { "插入" })
+                            .label(if editing { tr("应用") } else { tr("插入") })
                             .on_click(cx.listener(|s, _, w, cx| s.apply_image_url(w, cx))),
                     ),
             );

@@ -2,6 +2,8 @@
 //! and the workbench's staged/unstaged review session.
 use super::*;
 use alula_code::DiffKind;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::menu::PopupMenu;
 use std::ops::Range;
 
@@ -117,13 +119,15 @@ impl Review {
         };
         self.index = i;
         let _ = self.neighbors.send(i);
-        let parent = rev
-            .commit
-            .parents
-            .first()
-            .map_or_else(|| "新增".into(), |id| format!("修改前 · {id:.8}"));
+        let parent = rev.commit.parents.first().map_or_else(
+            || tr("新增").into(),
+            |id| tf!("修改前 · {id:.8}", "Before · {id:.8}"),
+        );
         self.preview = Some(Preview::new(
-            [parent, format!("修改后 · {:.8}", rev.commit.id)],
+            [
+                parent,
+                tf!("修改后 · {:.8}", "After · {:.8}", rev.commit.id),
+            ],
             rev.rows.clone(),
         ));
     }
@@ -328,13 +332,13 @@ fn load(
     let head = repo
         .history(0, 1)?
         .pop()
-        .ok_or_else(|| anyhow::anyhow!("当前仓库尚无提交"))?
+        .ok_or_else(|| anyhow::anyhow!(tr("当前仓库尚无提交")))?
         .id;
     let Some(range) = range else {
         return Ok(Outcome::History(head, format!("path:{}", path.display())));
     };
     let old = String::from_utf8(repo.read_revision(&head, path)?)?;
-    anyhow::ensure!(!old.contains('\0'), "HEAD 中的文件不是文本");
+    anyhow::ensure!(!old.contains('\0'), tr("HEAD 中的文件不是文本"));
     let rows = alula_code::diff(&old, text);
     let mut lines = rows
         .iter()
@@ -346,7 +350,7 @@ fn load(
         .filter_map(|row| row.old.as_ref().map(|l| l.number));
     let first = lines
         .next()
-        .ok_or_else(|| anyhow::anyhow!("所选行都是新增内容，尚无提交历史"))?;
+        .ok_or_else(|| anyhow::anyhow!(tr("所选行都是新增内容，尚无提交历史")))?;
     let last = lines.next_back().unwrap_or(first);
     line_history(repo, &head, path, first, last, cancel)
 }
@@ -361,7 +365,7 @@ fn line_history(
 ) -> anyhow::Result<Outcome> {
     let mut revisions = Vec::new();
     for (commit, patch) in repo.line_changes(head, path, first, last)? {
-        anyhow::ensure!(!cancel.load(Ordering::Relaxed), "已取消");
+        anyhow::ensure!(!cancel.load(Ordering::Relaxed), tr("已取消"));
         let mut rows = Arc::new(historical_rows(&patch));
         let mut context = ContextRequest::new(&commit, &patch, rows.clone());
         // Keep the path from this revision even after the worker takes the
@@ -382,7 +386,7 @@ fn line_history(
             context,
         });
     }
-    anyhow::ensure!(!revisions.is_empty(), "所选行尚无提交历史");
+    anyhow::ensure!(!revisions.is_empty(), tr("所选行尚无提交历史"));
     Ok(Outcome::Lines(revisions))
 }
 
@@ -421,13 +425,14 @@ impl Workspace {
         };
         let id = revision.commit.id.clone();
         let cancel = review.cancel.clone();
-        let open = source_tools::command("menu-line-commit", "跳转到提交历史", format!("{id:.8}"))
-            .on_click(cx.listener(move |s, _, w, cx| {
-                if !cancel.load(Ordering::Relaxed) {
-                    s.open_line_commit(Some(index), w, cx);
-                }
-            }));
-        source_tools::copy_item(menu.item(open), "复制提交号", id, &cx.weak_entity())
+        let open =
+            source_tools::command("menu-line-commit", tr("跳转到提交历史"), format!("{id:.8}"))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if !cancel.load(Ordering::Relaxed) {
+                        s.open_line_commit(Some(index), w, cx);
+                    }
+                }));
+        source_tools::copy_item(menu.item(open), tr("复制提交号"), id, &cx.weak_entity())
     }
 
     pub(super) fn review_source(
@@ -472,11 +477,11 @@ impl Workspace {
             return;
         };
         let limit = self.reader_file_limit();
-        let title = format!("磁盘变更 · {}", path.display());
+        let title = tf!("磁盘变更 · {}", "Disk changes · {}", path.display());
         let key = self.session.key();
         let draft = self.reader.read(cx).value();
         let tx = self.sender.clone();
-        let (cancel, _) = self.begin_review(title, "正在对比…", w);
+        let (cancel, _) = self.begin_review(title, tr("正在对比…"), w);
         cx.background_executor()
             .spawn(async move {
                 let disk = disk::read(&root, &path, limit);
@@ -538,7 +543,7 @@ impl Workspace {
         let key = self.session.key();
         let reader = self.review_reader(&root);
         let tx = self.sender.clone();
-        let (cancel, pending) = self.begin_review(title, "正在读取 Git 版本…", w);
+        let (cancel, pending) = self.begin_review(title, tr("正在读取 Git 版本…"), w);
         std::thread::spawn(move || {
             let repo = match reader(CancellationToken::from_flag(cancel.clone())) {
                 Ok(repo) => repo,
@@ -591,16 +596,18 @@ impl Workspace {
             return;
         };
         match outcome {
-            Err(e) => review.message = format!("无法读取 Git 记录 · {e}"),
+            Err(e) => {
+                review.message = tf!("无法读取 Git 记录 · {e}", "Can’t read Git history · {e}")
+            }
             Ok(Outcome::Disk(disk, rows)) => {
                 if disk.is_ok() {
-                    review.message = "只读对比".into();
+                    review.message = tr("只读对比").into();
                     review.preview = Some(Preview::new(
-                        ["磁盘版本".into(), "当前编辑内容".into()],
+                        [tr("磁盘版本").into(), tr("当前编辑内容").into()],
                         rows,
                     ));
                 } else {
-                    review.message = "无法读取磁盘版本，请关闭对比后重新检查".into();
+                    review.message = tr("无法读取磁盘版本，请关闭对比后重新检查").into();
                 }
                 self.show_disk_notice(disk, cx);
             }
@@ -625,8 +632,8 @@ impl Workspace {
                 }
             }
             Ok(Outcome::Lines(revisions)) => {
-                review.title.insert_str(0, "行历史 · ");
-                review.message = format!("{} 次提交", revisions.len());
+                review.title.insert_str(0, tr("行历史 · "));
+                review.message = tf!("{} 次提交", "Commits: {}", revisions.len());
                 review.revisions = revisions;
                 review.pick(0);
             }
@@ -669,7 +676,7 @@ impl Workspace {
                             .ghost()
                             .small()
                             .icon(IconName::Close)
-                            .tooltip("关闭 · Esc")
+                            .tooltip(tr("关闭 · Esc"))
                             .on_click(cx.listener(|s, _, w, cx| s.close_overlay(w, cx))),
                     ),
             )
@@ -705,7 +712,7 @@ impl Workspace {
                     .debug_selector(|| "history-no-diff".into())
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child("两个版本内容一致"),
+                    .child(tr("两个版本内容一致")),
             );
         }
         let font = self.settings.font_size;
@@ -796,8 +803,7 @@ impl Workspace {
                                 let c = &review.revisions[i].commit;
                                 let details =
                                     format!("{:.8} · {:.10} · {}", c.id, c.date, c.author);
-                                let tip = format!(
-                                    "{}\n{} · {}\n{}\n双击或按回车跳转到提交历史",
+                                let tip = tf!("{}\n{} · {}\n{}\n双击或按回车跳转到提交历史", "{}\n{} · {}\n{}\nDouble-click or press Enter for commit history",
                                     c.subject, c.author, c.date, c.id
                                 );
                                 div()

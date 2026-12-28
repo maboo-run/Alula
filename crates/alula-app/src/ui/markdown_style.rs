@@ -1,6 +1,8 @@
 //! Markdown styles are local data. Ignore neither typos nor invalid ranges:
 //! validate the whole file before changing any preference.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod assets;
 mod css;
 mod fonts;
@@ -54,13 +56,13 @@ pub(super) fn choices(p: &Settings) -> theme_picker::Choices<'_> {
 }
 
 fn parse(text: &str) -> Result<(Import, Palette, Palette)> {
-    ensure!(text.len() <= 65536, "配置文件不能超过 64 KB");
+    ensure!(text.len() <= 65536, tr("配置文件不能超过 64 KB"));
     let config: Import = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
     ensure!(
         !config.name.trim().is_empty()
             && config.name.chars().count() <= 36
             && !config.name.contains(char::is_control),
-        "请提供 1–36 字的主题名称"
+        tr("请提供 1–36 字的主题名称")
     );
     ensure!(
         config
@@ -69,21 +71,21 @@ fn parse(text: &str) -> Result<(Import, Palette, Palette)> {
             .is_none_or(|v| !v.trim().is_empty()
                 && v.len() <= 128
                 && !v.contains(char::is_control)),
-        "字体名称无效"
+        tr("字体名称无效")
     );
     ensure!(
         config.font_size.is_none_or(|n| (12..=24).contains(&n)),
-        "字号应为 12–24"
+        tr("字号应为 12–24")
     );
     ensure!(
         config.line_height.is_none_or(|n| (135..=200).contains(&n)),
-        "行高应为 135–200"
+        tr("行高应为 135–200")
     );
     ensure!(
         config
             .column_width
             .is_none_or(|n| n == 0 || (40..=80).contains(&n)),
-        "栏宽应为 40–80 或 0（全宽）"
+        tr("栏宽应为 40–80 或 0（全宽）")
     );
     let colors = |map: &BTreeMap<String, String>| -> Result<Palette> {
         map.iter()
@@ -103,13 +105,13 @@ fn parse(text: &str) -> Result<(Import, Palette, Palette)> {
                             | "tableStripe"
                             | "highlight"
                     ),
-                    "未知颜色项 {key}"
+                    tf!("未知颜色项 {key}", "Unknown color key {key}")
                 );
                 ensure!(
                     v.starts_with('#')
                         && v.len() == 7
                         && v[1..].bytes().all(|b| b.is_ascii_hexdigit()),
-                    "{key} 需要 #RRGGBB 颜色"
+                    tf!("{key} 需要 #RRGGBB 颜色", "{key} requires a #RRGGBB color")
                 );
                 Ok((key.clone(), u32::from_str_radix(&v[1..], 16)?))
             })
@@ -124,7 +126,7 @@ fn parse(text: &str) -> Result<(Import, Palette, Palette)> {
             || config.font_family.is_some()
             || config.line_height.is_some()
             || config.numbered_headings.is_some(),
-        "没有可应用的样式"
+        tr("没有可应用的样式")
     );
     Ok((config, light, dark))
 }
@@ -254,7 +256,7 @@ impl Paint {
 
 fn read(path: &Path, limit: usize) -> Result<String> {
     let Some((parent, file)) = path.parent().zip(path.file_name()) else {
-        anyhow::bail!("请选择 CSS 或 JSON 文件")
+        anyhow::bail!(tr("请选择 CSS 或 JSON 文件"))
     };
     let root = parent.canonicalize()?;
     Ok(String::from_utf8(assets::local(
@@ -313,7 +315,10 @@ pub(super) fn restore_fonts(
     let id = p.markdown_sources.get(name)?;
     if !loaded.contains(id) {
         if assets::restore(store, name, id, w).is_err() {
-            return Some(format!("「{name}」的主题资源无法读取，请重新导入"));
+            return Some(tf!(
+                "「{name}」的主题资源无法读取，请重新导入",
+                "Can’t read assets for “{name}”. Import the theme again"
+            ));
         }
         loaded.insert(id.clone());
     }
@@ -331,7 +336,7 @@ impl Workspace {
     ) {
         if let Some(store) = &self.settings_store {
             if let Err(e) = store.save(&p) {
-                self.style_notice = Some(format!("无法保存主题 · {e}"));
+                self.style_notice = Some(tf!("无法保存主题 · {e}", "Couldn’t save theme · {e}"));
                 cx.notify();
                 return;
             }
@@ -344,7 +349,10 @@ impl Workspace {
                 if !p.markdown_sources.values().any(|v| v == id)
                     && let Err(e) = assets::remove(store, name, id)
                 {
-                    self.style_notice = Some(format!("未能清理「{name}」的旧副本 · {e}"));
+                    self.style_notice = Some(tf!(
+                        "未能清理「{name}」的旧副本 · {e}",
+                        "Couldn’t remove old copy of “{name}” · {e}"
+                    ));
                 }
             }
         }
@@ -363,7 +371,7 @@ impl Workspace {
         let root = self.settings_store.as_ref().map(SettingsStore::themes_dir);
         #[cfg(not(test))]
         if root.is_none() {
-            self.style_notice = Some("Alula 设置目录不可用".into());
+            self.style_notice = Some(tr("Alula 设置目录不可用").into());
             cx.notify();
             return;
         }
@@ -372,7 +380,7 @@ impl Workspace {
                 files: true,
                 directories: false,
                 multiple: true,
-                prompt: Some("导入 Markdown 主题（CSS / JSON）".into()),
+                prompt: Some(tr("导入 Markdown 主题（CSS / JSON）").into()),
             })
         });
         cx.spawn_in(w, async move |weak, cx| {
@@ -403,7 +411,7 @@ impl Workspace {
                         {
                             read(&path, 65536).and_then(|text| parse(&text))
                         } else {
-                            Err(anyhow::anyhow!("请导入 CSS 或 JSON 文件"))
+                            Err(anyhow::anyhow!(tr("请导入 CSS 或 JSON 文件")))
                         };
                         match result {
                             Ok((v, light, dark)) => {
@@ -430,28 +438,29 @@ impl Workspace {
             let web = !hosts.is_empty();
             let (allow_local, mut downloads) = if local || web {
                 let mut detail =
-                    "请只加载来自可信主题的字体。仅用系统字体也能导入配色与样式。".to_owned();
-                let mut options = vec!["仅用系统字体"];
+                    tr("请只加载来自可信主题的字体。仅用系统字体也能导入配色与样式。").to_owned();
+                let mut options = vec![tr("仅用系统字体")];
                 if local {
-                    detail.push_str("本地字体包括主题目录内和 CSS 中内嵌的字体。");
-                    options.push("仅使用本地字体");
+                    detail.push_str(tr("本地字体包括主题目录内和 CSS 中内嵌的字体。"));
+                    options.push(tr("仅使用本地字体"));
                 }
                 if web {
-                    detail.push_str(&format!(
+                    detail.push_str(&tf!(
                         "网络字体将从 {} 直接下载，并保存在 Alula 内。",
+                        "Remote fonts will be downloaded directly from {} and saved in Alula.",
                         hosts.into_iter().collect::<Vec<_>>().join("、")
                     ));
                     options.push(if local {
-                        "加载本地并下载字体"
+                        tr("加载本地并下载字体")
                     } else {
-                        "下载字体"
+                        tr("下载字体")
                     });
                 }
                 let Ok(answer) = weak.update_in(cx, |_, w, cx| {
                     prompt::ask(
                         w,
                         PromptLevel::Warning,
-                        "允许加载主题附带的字体？",
+                        tr("允许加载主题附带的字体？"),
                         Some(&detail),
                         &options,
                         cx,
@@ -478,7 +487,10 @@ impl Workspace {
                             match v.assets.stage(root, &name) {
                                 Ok(dir) => v.staged = Some(dir),
                                 Err(e) => {
-                                    errors.push(format!("{name} · 无法保存主题副本 · {e}"));
+                                    errors.push(tf!(
+                                        "{name} · 无法保存主题副本 · {e}",
+                                        "{name} · Couldn’t save theme copy · {e}"
+                                    ));
                                     continue;
                                 }
                             }
@@ -495,9 +507,13 @@ impl Workspace {
                         .first()
                         .map(|msg| format!("{name} · {msg}"))
                 });
-                s.style_notice = errors
-                    .first()
-                    .map(|e| format!("{} 个主题导入失败 · {e}", errors.len()));
+                s.style_notice = errors.first().map(|e| {
+                    tf!(
+                        "{} 个主题导入失败 · {e}",
+                        "Theme imports failed: {} · {e}",
+                        errors.len()
+                    )
+                });
                 if themes.is_empty() {
                     cx.notify();
                     return;
@@ -565,16 +581,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let detail = if self.settings.markdown_theme_name.as_ref() == Some(&name) {
-            "将切回默认主题，并删除 Alula 中的主题副本。原始文件会保留。"
+            tr("将切回默认主题，并删除 Alula 中的主题副本。原始文件会保留。")
         } else {
-            "将删除 Alula 中的主题副本。原始文件会保留。"
+            tr("将删除 Alula 中的主题副本。原始文件会保留。")
         };
         let answer = prompt::ask(
             w,
             PromptLevel::Critical,
-            &format!("删除主题「{name}」？"),
+            &tf!("删除主题「{name}」？", "Delete theme “{name}”?"),
             Some(detail),
-            &["取消", "删除"],
+            &[tr("取消"), tr("删除")],
             cx,
         );
         cx.spawn_in(w, async move |weak, cx| {
@@ -610,7 +626,7 @@ impl Workspace {
                         .small()
                         .ghost()
                         .icon(IconName::Folder)
-                        .label("导入主题…")
+                        .label(tr("导入主题…"))
                         .on_click(cx.listener(|s, _, w, cx| s.import_markdown_style(w, cx))),
                 ),
             )

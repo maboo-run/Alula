@@ -1,6 +1,7 @@
 //! Disclosure state belongs to the exact parsed snapshot. Unmatched
 //! tags, code examples and blocks without a visible summary stay expanded.
 use super::*;
+use alula_platform::i18n::tr;
 use gpui_component::input::Rope;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -460,7 +461,7 @@ impl Summary {
         let button = Bounds::new(origin, size(side, side));
         let mut extra = px(0.);
         if self.block == Block::Yaml {
-            let label = "YAML 元数据";
+            let label = tr("YAML 元数据");
             let mut run = w.text_style().to_run(label.len());
             run.color = color;
             run.font.weight = FontWeight::SEMIBOLD;

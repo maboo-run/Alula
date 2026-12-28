@@ -2,6 +2,8 @@
 //! covers the index. Hidden selections never fall back to committing the index.
 use super::*;
 use alula_core::Change;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::menu::ContextMenuExt;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -17,11 +19,11 @@ enum Status {
 impl Status {
     fn label(self) -> &'static str {
         match self {
-            Self::All => "全部",
-            Self::Conflict => "冲突",
-            Self::Staged => "已暂存",
-            Self::Worktree => "未暂存",
-            Self::Untracked => "未跟踪",
+            Self::All => tr("全部"),
+            Self::Conflict => tr("冲突"),
+            Self::Staged => tr("已暂存"),
+            Self::Worktree => tr("未暂存"),
+            Self::Untracked => tr("未跟踪"),
         }
     }
 
@@ -199,13 +201,13 @@ impl Workspace {
             .ghost()
             .w(px(76.))
             .label(if current == Status::All {
-                "筛选"
+                tr("筛选")
             } else {
                 current.label()
             })
             .dropdown_caret(true)
             .when(current != Status::All, |b| b.text_color(cx.theme().primary))
-            .tooltip("按 Git 状态筛选文件")
+            .tooltip(tr("按 Git 状态筛选文件"))
             .dropdown_menu_with_anchor(gpui::Corner::TopRight, move |mut menu, _, cx| {
                 let Some(workspace) = view.upgrade() else {
                     return menu;
@@ -281,7 +283,11 @@ impl Workspace {
         } else {
             "group-working"
         };
-        let name = if staged { "已暂存" } else { "未暂存" };
+        let name = if staged {
+            tr("已暂存")
+        } else {
+            tr("未暂存")
+        };
         let index = usize::from(staged);
         let collapsed = self.sidebar_review.collapsed[index];
         div()
@@ -354,38 +360,42 @@ impl Workspace {
             .filter(|_| !conflict && self.settings.git_line_counts);
         let green = rgb(0x26a478);
         let red = rgb(0xdd5851);
-        let scope = if staged { "暂存区" } else { "工作区" };
+        let scope = if staged {
+            tr("暂存区")
+        } else {
+            tr("工作区")
+        };
 
         let rollback = !staged && c.can_rollback();
         let change = c.clone();
         let ready = self.can_toggle_change(c, staged) || (partial && c.original_path.is_none());
         let action = if conflict {
-            "暂存合并结果"
+            tr("暂存合并结果")
         } else if staged {
-            "取消整个文件的暂存"
+            tr("取消整个文件的暂存")
         } else {
-            "暂存整个文件"
+            tr("暂存整个文件")
         };
         let disabled =
             self.busy || self.editing_conflict || self.has_any_edits(cx) || self.review_readonly();
         let view = cx.weak_entity();
         let hint = if checked {
-            "取消勾选文件"
+            tr("取消勾选文件")
         } else {
-            "勾选文件，不改变暂存区"
+            tr("勾选文件，不改变暂存区")
         };
         let file = c.path.clone();
         let display = path.display().to_string();
         let quick_change = change.clone();
         let (badge, kind, color) = match mark {
-            'U' => ("冲突", "冲突", red),
-            'S' => ("待暂存", "合并结果待暂存", rgb(0xc48a35)),
-            'D' => ("D", "删除", red),
-            '?' => ("?", "未跟踪", green),
-            'A' => ("A", "新增", green),
-            'R' => ("R", "重命名", green),
-            'C' => ("C", "复制", green),
-            _ => ("M", "修改", rgb(0xc48a35)),
+            'U' => (tr("冲突"), tr("冲突"), red),
+            'S' => (tr("待暂存"), tr("合并结果待暂存"), rgb(0xc48a35)),
+            'D' => ("D", tr("已删除"), red),
+            '?' => ("?", tr("未跟踪"), green),
+            'A' => ("A", tr("新增"), green),
+            'R' => ("R", tr("重命名"), green),
+            'C' => ("C", tr("已复制"), green),
+            _ => ("M", tr("修改"), rgb(0xc48a35)),
         };
         let title = format!("{scope} · {kind} · {display}");
         let directory = path
@@ -487,7 +497,7 @@ impl Workspace {
                                         .gap_1()
                                         .text_color(cx.theme().muted_foreground)
                                         .when(partial, |d| {
-                                            d.child(div().flex_shrink_0().child("部分暂存"))
+                                            d.child(div().flex_shrink_0().child(tr("部分暂存")))
                                         })
                                         .child(
                                             file_tree::label(directory.unwrap_or_default())
@@ -522,7 +532,7 @@ impl Workspace {
                                     IconName::Plus
                                 })
                                 .tooltip(if disabled {
-                                    "请等待操作完成、处理草稿并退出只读预览"
+                                    tr("请等待操作完成、处理草稿并退出只读预览")
                                 } else {
                                     action
                                 })
@@ -557,7 +567,7 @@ impl Workspace {
                             let view = view.clone();
                             let project = root.clone();
                             m.item(
-                                PopupMenuItem::new("回滚文件的未暂存修改…")
+                                PopupMenuItem::new(tr("回滚文件的未暂存修改…"))
                                     .disabled(disabled)
                                     .on_click(move |_, w, cx| {
                                         let _ = view.update(cx, |s, cx| {
@@ -650,7 +660,11 @@ impl Workspace {
             })
             .collect();
         self.operation(
-            if staged { "取消暂存" } else { "暂存" },
+            if staged {
+                tr("取消暂存")
+            } else {
+                tr("暂存")
+            },
             move |r| r.toggle_reviewed_files(&files, staged, &resolutions),
             cx,
         );
@@ -679,15 +693,15 @@ impl Workspace {
             .map(|c| c.path.clone())
             .collect();
         let hint = if self.busy {
-            "请等待当前操作完成"
+            tr("请等待当前操作完成")
         } else if self.editing_conflict || self.has_any_edits(cx) {
-            "请先处理文件草稿"
+            tr("请先处理文件草稿")
         } else if self.sidebar_review.verifying {
-            "请等待工作区状态核对完成"
+            tr("请等待工作区状态核对完成")
         } else if self.review_readonly() {
-            "请关闭只读预览或忽略空白"
+            tr("请关闭只读预览或忽略空白")
         } else {
-            "请先勾选文件"
+            tr("请先勾选文件")
         };
         div()
             .flex()
@@ -733,11 +747,11 @@ impl Workspace {
                     })
                     .tooltip(move |w, cx| {
                         gpui_component::tooltip::Tooltip::new(if total == 0 {
-                            "当前没有可勾选的文件"
+                            tr("当前没有可勾选的文件")
                         } else if all {
-                            "取消勾选列表中的文件"
+                            tr("取消勾选列表中的文件")
                         } else {
-                            "全选列表中的文件，不执行 Git 操作"
+                            tr("全选列表中的文件，不执行 Git 操作")
                         })
                         .build(w, cx)
                     }),
@@ -748,10 +762,11 @@ impl Workspace {
                     .min_w_0()
                     .truncate()
                     .text_color(cx.theme().foreground)
-                    .child(format!("已选 {n}/{total}"))
+                    .child(tf!("已选 {n}/{total}", "{n}/{total} selected"))
                     .tooltip(move |w, cx| {
-                        gpui_component::tooltip::Tooltip::new(format!(
-                            "当前列表已勾选 {n} 个文件，共 {total} 个"
+                        gpui_component::tooltip::Tooltip::new(tf!(
+                            "当前列表已勾选 {n} 个文件，共 {total} 个",
+                            "Checked files: {n} of {total}"
                         ))
                         .build(w, cx)
                     }),
@@ -766,9 +781,9 @@ impl Workspace {
                     .tooltip(if blocked || n == 0 {
                         hint.into()
                     } else if stage == 0 {
-                        "所选文件没有可整文件暂存的修改".into()
+                        tr("所选文件没有可整文件暂存的修改").into()
                     } else {
-                        format!("暂存 {stage} 个文件")
+                        tf!("暂存 {stage} 个文件", "Stage Files ({stage})")
                     })
                     .disabled(blocked || stage == 0)
                     .on_click(cx.listener(|s, _, _, cx| s.stage_checked(false, cx))),
@@ -782,9 +797,13 @@ impl Workspace {
                     .tooltip(if blocked || n == 0 {
                         hint.into()
                     } else if rollback.is_empty() {
-                        "所选文件没有可回滚的已跟踪修改".into()
+                        tr("所选文件没有可回滚的已跟踪修改").into()
                     } else {
-                        format!("回滚勾选的 {} 个文件的未暂存修改…", rollback.len())
+                        tf!(
+                            "回滚勾选的 {} 个文件的未暂存修改…",
+                            "Discard Unstaged Changes in Checked Files ({})…",
+                            rollback.len()
+                        )
                     })
                     .disabled(blocked || rollback.is_empty())
                     .on_click(
@@ -824,26 +843,26 @@ impl Workspace {
 
     fn commit_reason(&self, selected: &[&alula_core::Change], cx: &App) -> &'static str {
         if self.busy {
-            "请等待当前操作完成"
+            tr("请等待当前操作完成")
         } else if self.editing_conflict || self.has_any_edits(cx) {
-            "请先处理文件草稿"
+            tr("请先处理文件草稿")
         } else if self.sidebar_review.verifying {
-            "请等待工作区状态核对完成"
+            tr("请等待工作区状态核对完成")
         } else if self.review_readonly() {
-            "请关闭只读预览或忽略空白"
+            tr("请关闭只读预览或忽略空白")
         } else if self
             .snapshot
             .as_ref()
             .is_none_or(|s| s.changes.iter().any(|c| c.conflicted()))
         {
-            "请先解决冲突并暂存合并结果"
+            tr("请先解决冲突并暂存合并结果")
         } else if self.sidebar_review.selection_expired {
-            "勾选已失效，请重新勾选"
+            tr("勾选已失效，请重新勾选")
         } else if selected.is_empty() {
             if !self.sidebar_review.checked.is_empty() {
-                "勾选项已隐藏，请展开分组或调整筛选"
+                tr("勾选项已隐藏，请展开分组或调整筛选")
             } else {
-                "请勾选文件或暂存变更"
+                tr("请勾选文件或暂存变更")
             }
         } else if self.sidebar_review.checked.is_empty()
             && self
@@ -852,15 +871,15 @@ impl Workspace {
                 .and_then(|s| s.review.index())
                 .is_none_or(<[u8]>::is_empty)
         {
-            "暂存区信息不可用，请刷新后重试"
+            tr("暂存区信息不可用，请刷新后重试")
         } else if !self.sidebar_review.checked.is_empty()
             && selected
                 .iter()
                 .any(|c| !c.whole_file(false) && !c.whole_file(true))
         {
-            "部分暂存或重命名文件请清空勾选，核对暂存区后提交"
+            tr("部分暂存或重命名文件请清空勾选，核对暂存区后提交")
         } else if self.composer.read(cx).value().trim().is_empty() {
-            "请填写提交说明"
+            tr("请填写提交说明")
         } else {
             ""
         }
@@ -879,7 +898,7 @@ impl Workspace {
             let paths = selected.into_iter().map(|c| c.path.clone()).collect();
             self.sidebar_review.committing = Some(push);
             self.operation(
-                "提交所选文件",
+                tr("提交所选文件"),
                 move |r| r.commit_selected(&message, &snap, &paths),
                 cx,
             )
@@ -896,7 +915,7 @@ impl Workspace {
     ) {
         let Some(snap) = &self.snapshot else { return };
         let Some(index) = snap.review.index().filter(|bytes| !bytes.is_empty()) else {
-            self.status = "暂存区信息不可用，请刷新后重试".into();
+            self.status = tr("暂存区信息不可用，请刷新后重试").into();
             cx.notify();
             return;
         };
@@ -904,7 +923,7 @@ impl Workspace {
         let expected = index.to_vec();
         self.sidebar_review.committing = sidebar;
         self.run_operation(
-            "提交暂存区",
+            tr("提交暂存区"),
             if sidebar.is_some() {
                 OperationKind::Standard
             } else {
@@ -922,12 +941,12 @@ impl Workspace {
         let disabled = !reason.is_empty();
         let expired = self.sidebar_review.selection_expired;
         let has_checks = !self.sidebar_review.checked.is_empty();
-        let summary = if disabled && reason != "请填写提交说明" {
+        let summary = if disabled && reason != tr("请填写提交说明") {
             reason.to_owned()
         } else if has_checks {
-            format!("本次提交所选的 {n} 个文件")
+            tf!("本次提交所选的 {n} 个文件", "Selected files to commit: {n}")
         } else {
-            format!("本次提交已暂存的 {n} 个文件")
+            tf!("本次提交已暂存的 {n} 个文件", "Staged files to commit: {n}")
         };
         let hidden = if has_checks {
             self.sidebar_review.checked.len().saturating_sub(n)
@@ -960,9 +979,9 @@ impl Workspace {
                                 .truncate()
                                 .text_xs()
                                 .child(if expired {
-                                    "请重新勾选文件".to_owned()
+                                    tr("请重新勾选文件").to_owned()
                                 } else {
-                                    format!("已隐藏 {hidden} 个勾选项")
+                                    tf!("已隐藏 {hidden} 个勾选项", "Hidden selections: {hidden}")
                                 }),
                         )
                         .child(
@@ -971,14 +990,14 @@ impl Workspace {
                                 .ghost()
                                 .xsmall()
                                 .label(if expired {
-                                    "使用暂存区"
+                                    tr("使用暂存区")
                                 } else {
-                                    "清空勾选"
+                                    tr("清空勾选")
                                 })
                                 .tooltip(if expired {
-                                    "改为提交整个暂存区，请先核对范围"
+                                    tr("改为提交整个暂存区，请先核对范围")
                                 } else {
-                                    "清空所有勾选，保留暂存区"
+                                    tr("清空所有勾选，保留暂存区")
                                 })
                                 .disabled(self.sidebar_review.committing.is_some())
                                 .on_click(cx.listener(|s, _, _, cx| {
@@ -994,7 +1013,7 @@ impl Workspace {
                         .debug_selector(move || format!("hidden-staged-{hidden}"))
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(format!("包含隐藏的 {hidden} 个已暂存文件")),
+                        .child(tf!("包含隐藏的 {hidden} 个已暂存文件", "Includes hidden staged files ({hidden})")),
                 )
             })
             .when(!expired, |d| {
@@ -1026,13 +1045,13 @@ impl Workspace {
                             .small()
                             .flex_1()
                             .min_w_0()
-                            .label("提交")
+                            .label(tr("提交"))
                             .tooltip(if disabled {
                                 reason.to_owned()
                             } else if has_checks {
-                                format!("只提交当前列表勾选的 {n} 个文件，保留其他暂存内容")
+                                tf!("只提交当前列表勾选的 {n} 个文件，保留其他暂存内容", "Commit only checked files ({n}), keeping other staged changes")
                             } else {
-                                format!("提交全部 {n} 个已暂存文件，包含隐藏的文件，保留未暂存修改")
+                                tf!("提交全部 {n} 个已暂存文件，包含隐藏的文件，保留未暂存修改", "Commit all staged files ({n}), including hidden files. Keep unstaged changes")
                             })
                             .disabled(disabled)
                             .on_click(cx.listener(|s, _, _, cx| s.commit_draft(false, cx))),
@@ -1044,13 +1063,13 @@ impl Workspace {
                             .small()
                             .flex_1()
                             .min_w_0()
-                            .label("提交并推送")
+                            .label(tr("提交并推送"))
                             .tooltip(if disabled {
                                 reason
                             } else if has_checks {
-                                "提交所选文件并打开推送预览"
+                                tr("提交所选文件并打开推送预览")
                             } else {
-                                "提交整个暂存区并打开推送预览"
+                                tr("提交整个暂存区并打开推送预览")
                             })
                             .disabled(disabled)
                             .on_click(cx.listener(|s, _, _, cx| s.commit_draft(true, cx))),
@@ -1096,7 +1115,11 @@ impl Workspace {
             .as_ref()
             .filter(|p| self.can_rollback_selected() && paths.contains(p))
             .map(|p| (p.clone(), self.raw_patch.clone(), self.content.clone()));
-        let title = format!("回滚 {} 个文件的未暂存修改？", paths.len());
+        let title = tf!(
+            "回滚 {} 个文件的未暂存修改？",
+            "Discard unstaged changes in selected files ({})?",
+            paths.len()
+        );
         let mut body = paths
             .iter()
             .take(10)
@@ -1104,9 +1127,15 @@ impl Workspace {
             .collect::<Vec<_>>()
             .join("\n");
         if paths.len() > 10 {
-            body.push_str(&format!("\n另有 {} 个文件", paths.len() - 10));
+            body.push_str(&tf!(
+                "\n另有 {} 个文件",
+                "\nAdditional files: {}",
+                paths.len() - 10
+            ));
         }
-        body.push_str("\n\n将从暂存区恢复这些文件，保留已暂存的改动。未暂存修改将永久丢失。");
+        body.push_str(tr(
+            "\n\n将从暂存区恢复这些文件，保留已暂存的改动。未暂存修改将永久丢失。",
+        ));
         let review = cx.background_executor().spawn(async move {
             let repo = Repository::open_with_git(root, git)?;
             let review = repo.review_rollback(&paths)?;
@@ -1115,7 +1144,7 @@ impl Workspace {
                 anyhow::ensure!(
                     diff.patch == patch
                         && diff.new.as_deref().unwrap_or_default() == content.as_bytes(),
-                    "文件已改变，请重新检查差异"
+                    tr("文件已改变，请重新检查差异")
                 );
             }
             Ok::<_, anyhow::Error>(review)
@@ -1141,7 +1170,7 @@ impl Workspace {
                             PromptLevel::Critical,
                             &title,
                             Some(&body),
-                            &["取消", "回滚文件"],
+                            &[tr("取消"), tr("回滚文件")],
                             cx,
                         ),
                     )),
@@ -1157,7 +1186,11 @@ impl Workspace {
             if answer.await == Ok(1) {
                 let _ = weak.update(cx, |s, cx| {
                     if current(s) {
-                        s.operation("回滚文件", move |repo| repo.rollback_reviewed(review), cx)
+                        s.operation(
+                            tr("回滚文件"),
+                            move |repo| repo.rollback_reviewed(review),
+                            cx,
+                        )
                     }
                 });
             }

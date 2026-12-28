@@ -1,5 +1,6 @@
 //! Pixel buffers use GPUI's BGRA channel order. The native decoder also
 //! premultiplies alpha, which needs to be undone for a PNG clipboard copy.
+use crate::i18n::tr;
 use anyhow::{Result, ensure};
 use std::path::Path;
 
@@ -27,15 +28,15 @@ pub fn decode(
     page: usize,
     edge: usize,
 ) -> Result<(image::RgbaImage, usize)> {
-    ensure!((1..=4096).contains(&edge), "预览尺寸无效");
-    ensure!(page > 0 && (pdf || page == 1), "预览页码无效");
+    ensure!((1..=4096).contains(&edge), tr("预览尺寸无效"));
+    ensure!(page > 0 && (pdf || page == 1), tr("预览页码无效"));
     #[cfg(target_os = "macos")]
     {
         native(bytes, pdf, page, edge)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        ensure!(!pdf, "当前平台不支持 PDF 预览");
+        ensure!(!pdf, tr("当前平台不支持 PDF 预览"));
         portable(bytes, edge)
     }
 }
@@ -72,7 +73,7 @@ fn native(bytes: &[u8], pdf: bool, page: usize, edge: usize) -> Result<(image::R
     };
     ensure!(
         count >= page && page > 0 && w > 0 && h > 0 && w <= edge && h <= edge,
-        "无法预览，请检查文件是否损坏或加密"
+        tr("无法预览，请检查文件是否损坏或加密")
     );
     data.truncate(w * h * 4);
     data.shrink_to_fit();
@@ -88,7 +89,7 @@ fn portable(bytes: &[u8], edge: usize) -> Result<(image::RgbaImage, usize)> {
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
     let decoded = reader.decode()?;
-    ensure!(decoded.width() > 0 && decoded.height() > 0, "空图片");
+    ensure!(decoded.width() > 0 && decoded.height() > 0, tr("空图片"));
     let mut image = decoded.thumbnail(edge as u32, edge as u32).into_rgba8();
     for p in image.pixels_mut() {
         p.0.swap(0, 2);

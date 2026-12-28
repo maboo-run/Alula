@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use navigation::{Intent, Resolution, SourceId, Target};
 use std::collections::HashMap;
 
@@ -246,7 +248,7 @@ impl Workspace {
 
     pub(super) fn navigate_symbol(&mut self, intent: Intent, cx: &mut Context<Self>) {
         if self.tools.modified {
-            self.status = "请先保存修改，再查询符号".into();
+            self.status = tr("请先保存修改，再查询符号").into();
             cx.notify();
             return;
         }
@@ -268,7 +270,7 @@ impl Workspace {
             None
         };
         let Some(source) = source else {
-            self.status = "请在源码或搜索预览中定位符号".into();
+            self.status = tr("请在源码或搜索预览中定位符号").into();
             cx.notify();
             return;
         };
@@ -326,14 +328,14 @@ impl Workspace {
             .and_then(|(before, after)| {
                 words::hover_span(source.path(), offset, before.chars().rev(), after.chars())
             })
-            .map_or("符号", |range| &text[range]);
+            .map_or(tr("符号"), |range| &text[range]);
         let title = candidates::title(name, intent);
         let label = match intent {
-            Intent::Smart => "正在分析符号…",
-            Intent::Declaration => "正在查找定义…",
-            Intent::Implementations => "正在查找实现…",
-            Intent::Interfaces => "正在查找接口…",
-            Intent::References => "正在查找引用…",
+            Intent::Smart => tr("正在分析符号…"),
+            Intent::Declaration => tr("正在查找定义…"),
+            Intent::Implementations => tr("正在查找实现…"),
+            Intent::Interfaces => tr("正在查找接口…"),
+            Intent::References => tr("正在查找引用…"),
         };
         self.begin_navigation(title, label.into(), offset, None, cx);
         std::thread::spawn(move || {
@@ -430,7 +432,11 @@ impl Workspace {
                     self.reading.route = Some(Route::MissingModule(e.to_string()));
                     let name = dep.module.rsplit('/').next().unwrap_or(&dep.module);
                     self.show_navigation_notice(
-                        format!("请先下载 {name}@{}", dep.version),
+                        tf!(
+                            "请先下载 {name}@{}",
+                            "Download {name}@{} first",
+                            dep.version
+                        ),
                         window,
                         cx,
                     );
@@ -449,8 +455,7 @@ impl Workspace {
                     r.server.as_ref().map(|r| r.phase)
                 {
                     self.show_navigation_notice(
-                        format!(
-                            "超过 LSP 单文件上限 {mib} MiB，请在「语言与工具链 → 高级设置」中调整"
+                        tf!("超过 LSP 单文件上限 {mib} MiB，请在「语言与工具链 → 高级设置」中调整", "File exceeds the {mib} MiB LSP limit. Adjust it in Languages & Tools → Advanced"
                         ),
                         window,
                         cx,
@@ -458,15 +463,15 @@ impl Workspace {
                     return;
                 }
                 let message = if self.indexing {
-                    "索引准备中，请稍后重试"
+                    tr("索引准备中，请稍后重试")
                 } else if r.truncated {
-                    "仅查找了部分源码，暂未定位到"
+                    tr("仅查找了部分源码，暂未定位到")
                 } else {
                     match r.intent {
-                        Intent::References => "未找到引用",
-                        Intent::Implementations => "未找到实现",
-                        Intent::Interfaces => "未找到接口",
-                        _ => "未找到定义",
+                        Intent::References => tr("未找到引用"),
+                        Intent::Implementations => tr("未找到实现"),
+                        Intent::Interfaces => tr("未找到接口"),
+                        _ => tr("未找到定义"),
                     }
                 };
                 self.show_navigation_notice(format!("{message} · {}", r.name), window, cx);
@@ -481,7 +486,12 @@ impl Workspace {
                 self.open_target(r.targets.remove(0), cx)
             }
             Ok(r) => {
-                self.status = format!("{} · {} 个候选", r.name, r.candidate_count());
+                self.status = tf!(
+                    "{} · {} 个候选",
+                    "{} · Candidates: {}",
+                    r.name,
+                    r.candidate_count()
+                );
                 if !showing {
                     self.present_candidates(window, cx);
                 }
@@ -575,7 +585,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.status = if self.selected.as_ref().is_some_and(|p| p.is_absolute()) {
-            "只读依赖".into()
+            tr("只读依赖").into()
         } else {
             String::new()
         };
@@ -623,7 +633,7 @@ impl Workspace {
         let wake = self.diff_ready.clone();
         std::thread::spawn(move || {
             let result = t.source.read(reader_bytes).and_then(|text| {
-                anyhow::ensure!(t.verify(&text), "源码已修改，请重新查询");
+                anyhow::ensure!(t.verify(&text), tr("源码已修改，请重新查询"));
                 Ok(t)
             });
             let _ = tx.send(Response::VerifiedTarget(key, seq, Some(at), result));
@@ -647,7 +657,7 @@ impl Workspace {
             return;
         }
         if self.tools.saving || self.editing_conflict {
-            self.warn_switch("切换文件", cx);
+            self.warn_switch(tr("切换文件"), cx);
             return;
         }
         self.dismiss_search(cx);
@@ -710,7 +720,7 @@ impl Workspace {
         self.reading.cancel = Arc::new(AtomicBool::new(false));
         self.begin_navigation(
             title,
-            format!("正在读取 {} 的源码…", item.name()),
+            tf!("正在读取 {} 的源码…", "Loading source for {}…", item.name()),
             offset,
             Some(rows),
             cx,
@@ -723,7 +733,7 @@ impl Workspace {
         let wake = self.diff_ready.clone();
         std::thread::spawn(move || {
             let result = server
-                .ok_or_else(|| anyhow::anyhow!("语言服务已关闭"))
+                .ok_or_else(|| anyhow::anyhow!(tr("语言服务已关闭")))
                 .and_then(|s| s.resolve_java_candidate(&item, &cancel));
             if !cancel.load(Ordering::Relaxed) {
                 let _ = tx.send(Response::Navigation {

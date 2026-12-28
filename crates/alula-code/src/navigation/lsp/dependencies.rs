@@ -1,6 +1,8 @@
 //! Inspect user installations without running a shell, server or package manager.
 //! Both Settings and navigation call this, including after an SDK is removed.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use sdk::Kind;
 use toolchain::outside;
 
@@ -26,16 +28,16 @@ fn missing(caption: &'static str, detail: impl Into<String>) -> anyhow::Error {
 
 fn install_hint(lang: &str) -> &'static str {
     match lang {
-        "php" => "请安装 Node.js，再运行 npm install -g intelephense",
-        "python" => "请安装 Node.js，再运行 npm install -g pyright",
+        "php" => tr("请安装 Node.js，再运行 npm install -g intelephense"),
+        "python" => tr("请安装 Node.js，再运行 npm install -g pyright"),
         "typescript" | "javascript" | "vue" => {
-            "请安装 Node.js，再运行 npm install -g typescript typescript-language-server"
+            tr("请安装 Node.js，再运行 npm install -g typescript typescript-language-server")
         }
-        "go" => "请安装 Go SDK 和 gopls",
-        "rust" => "请安装 Rust 工具链，再运行 rustup component add rust-analyzer",
-        "java" => "请安装 JDK 21 或更高版本和 JDT LS",
-        "c" => "请安装 clangd 或 Xcode 命令行工具",
-        _ => "请安装对应服务并检查命令路径",
+        "go" => tr("请安装 Go SDK 和 gopls"),
+        "rust" => tr("请安装 Rust 工具链，再运行 rustup component add rust-analyzer"),
+        "java" => tr("请安装 JDK 21 或更高版本和 JDT LS"),
+        "c" => tr("请安装 clangd 或 Xcode 命令行工具"),
+        _ => tr("请安装对应服务并检查命令路径"),
     }
 }
 
@@ -84,11 +86,14 @@ fn interpreter(bin: &Path) -> Option<String> {
 }
 
 fn check_java(java: &Path, project: Option<&Path>) -> Result<()> {
-    let hint = "请安装 JDK 21 或更高版本，在「语言与工具链 → Java」指定安装目录";
+    let hint = tr("请安装 JDK 21 或更高版本，在「语言与工具链 → Java」指定安装目录");
     if !available(java, project) {
         return Err(missing(
-            "缺少 Java",
-            format!("JDT LS 找不到可用的 java。{hint}"),
+            tr("缺少 Java"),
+            tf!(
+                "JDT LS 找不到可用的 java。{hint}",
+                "JDT LS couldn’t find a usable java executable. {hint}"
+            ),
         ));
     }
     let release = java
@@ -107,8 +112,11 @@ fn check_java(java: &Path, project: Option<&Path>) -> Result<()> {
         && major < 21
     {
         return Err(missing(
-            "Java 版本过低",
-            format!("JDT LS 检测到 Java {version}。{hint}"),
+            tr("Java 版本过低"),
+            tf!(
+                "JDT LS 检测到 Java {version}。{hint}",
+                "JDT LS detected Java {version}. {hint}"
+            ),
         ));
     }
     Ok(())
@@ -136,13 +144,13 @@ pub fn inspect(
     })
     .map_err(|err| {
         let hint = if Path::new(&file).is_absolute() {
-            "请重新选择可执行文件或恢复自动识别"
+            tr("请重新选择可执行文件或恢复自动识别")
         } else {
             install_hint(lang)
         };
-        missing("LSP 不可用", format!("{err}。{hint}"))
+        missing(tr("LSP 不可用"), tf!("{err}。{hint}", "{err}. {hint}"))
     })?;
-    ensure!(outside(&bin, project), "不自动执行项目目录内的程序");
+    ensure!(outside(&bin, project), tr("不自动执行项目目录内的程序"));
     let script = HOST.npm_script(&bin, project)?;
     let name = HOST.name(&bin);
     let name = name.as_ref();
@@ -169,16 +177,17 @@ pub fn inspect(
         };
         if !usable {
             let reason = if interpreter.is_some_and(Path::is_absolute) {
-                "启动脚本指定的 Node.js 路径不可用，请修复该路径或重装语言服务器"
+                tr("启动脚本指定的 Node.js 路径不可用，请修复该路径或重装语言服务器")
             } else if roots.contains_key("node") {
-                "指定的 Node.js 路径不可用"
+                tr("指定的 Node.js 路径不可用")
             } else {
-                "未找到 Node.js"
+                tr("未找到 Node.js")
             };
             return Err(missing(
-                "缺少 Node.js",
-                format!(
-                    "{name} 无法启动，{reason}。请安装 Node.js，或在「语言与工具链」中展开 Vue、JavaScript 或 TypeScript，选择 Node.js 安装目录"
+                tr("缺少 Node.js"),
+                tf!(
+                    "{name} 无法启动，{reason}。请安装 Node.js，或在「语言与工具链」中展开 Vue、JavaScript 或 TypeScript，选择 Node.js 安装目录",
+                    "{name} couldn’t start: {reason}. Install Node.js or choose its folder under Vue, JavaScript or TypeScript in Languages & Tools"
                 ),
             ));
         }
@@ -195,9 +204,10 @@ pub fn inspect(
         };
         if !usable {
             return Err(missing(
-                "缺少 Python 3",
-                format!(
-                    "{name} 启动脚本找不到 Python 3。请安装 Python 3，并检查脚本中的解释器路径或「语言与工具链 → Python」"
+                tr("缺少 Python 3"),
+                tf!(
+                    "{name} 启动脚本找不到 Python 3。请安装 Python 3，并检查脚本中的解释器路径或「语言与工具链 → Python」",
+                    "{name} startup script can’t find Python 3. Install Python 3 and check the script interpreter or Languages & Tools → Python"
                 ),
             ));
         }
@@ -210,8 +220,8 @@ pub fn inspect(
                 .is_some_and(|p| outside(&p, project))
             {
                 return Err(missing(
-                    "缺少 Go SDK",
-                    "gopls 找不到 go。请安装 Go SDK，在「语言与工具链 → Go」指定 GOROOT",
+                    tr("缺少 Go SDK"),
+                    tr("gopls 找不到 go。请安装 Go SDK，在「语言与工具链 → Go」指定 GOROOT"),
                 ));
             }
         }
@@ -223,8 +233,10 @@ pub fn inspect(
                 })
             }) {
                 return Err(missing(
-                    "缺少 Rust 工具链",
-                    "rust-analyzer 需要 rustc 和 Cargo。请安装 Rust 工具链，在「语言与工具链 → Rust」选择工具链目录",
+                    tr("缺少 Rust 工具链"),
+                    tr(
+                        "rust-analyzer 需要 rustc 和 Cargo。请安装 Rust 工具链，在「语言与工具链 → Rust」选择工具链目录",
+                    ),
                 ));
             }
         }
@@ -242,9 +254,12 @@ pub fn inspect(
             {
                 let sdk = Kind::Java
                     .detect(roots)
-                    .ok_or_else(|| missing("缺少 Java", "JDT LS 找不到 Java。请安装 JDK 21 或更高版本，在「语言与工具链 → Java」指定安装目录"))?;
+                    .ok_or_else(|| missing(tr("缺少 Java"), tr("JDT LS 找不到 Java。请安装 JDK 21 或更高版本，在「语言与工具链 → Java」指定安装目录")))?;
                 let java = HOST.tool(&sdk.root, "java").ok_or_else(|| {
-                    missing("缺少 Java", "JDT LS 找不到 java，请检查 JDK 安装目录")
+                    missing(
+                        tr("缺少 Java"),
+                        tr("JDT LS 找不到 java，请检查 JDK 安装目录"),
+                    )
                 })?;
                 check_java(&java, project)?;
             }
@@ -268,8 +283,10 @@ pub fn inspect(
                 })
             {
                 return Err(missing(
-                    "缺少 clangd",
-                    "系统 clangd 启动器找不到开发工具。请安装 Xcode 命令行工具，或手动指定 clangd",
+                    tr("缺少 clangd"),
+                    tr(
+                        "系统 clangd 启动器找不到开发工具。请安装 Xcode 命令行工具，或手动指定 clangd",
+                    ),
                 ));
             }
         }
@@ -280,7 +297,7 @@ pub fn inspect(
             .as_ref()
             .and_then(sdk::Installation::tool)
             .filter(|p| available(p, project))
-            .context("无法启动 npm 语言服务，请检查 Node.js 安装目录")?;
+            .context(tr("无法启动 npm 语言服务，请检查 Node.js 安装目录"))?;
         Some((node, script))
     } else {
         None

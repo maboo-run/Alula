@@ -51,14 +51,14 @@ impl<'a> Content<'a> {
         // In a standalone parse, leading list indentation belongs to the
         // first row instead of its outer container.
         if source.len() == grid.end - grid.start {
-            let [Node::Table(table)] = root.children().ok_or(INVALID)?.as_slice() else {
-                return Err(INVALID);
+            let [Node::Table(table)] = root.children().ok_or(tr(INVALID))?.as_slice() else {
+                return Err(tr(INVALID));
             };
             return Ok((table, content));
         }
         let mut table = None;
         content.collect(root, grid.header_start, &mut table);
-        Ok((table.ok_or(INVALID)?, content))
+        Ok((table.ok_or(tr(INVALID))?, content))
     }
 
     fn collect(&mut self, node: &'a Node, start: usize, selected: &mut Option<&'a Table>) {
@@ -103,7 +103,7 @@ impl<'a> Content<'a> {
         cell: &Node,
         separate: bool,
     ) -> Result<(), &'static str> {
-        let (_, children) = aligned_contents(cell.children().ok_or(INVALID)?);
+        let (_, children) = aligned_contents(cell.children().ok_or(tr(INVALID))?);
         if children.is_empty() {
             return Ok(());
         }
@@ -116,7 +116,7 @@ impl<'a> Content<'a> {
     fn append(&self, out: &mut String, node: &Node) -> Result<(), &'static str> {
         // Many short references may point to the same long title or URL.
         if out.len() > html_table::MAX_BYTES {
-            return Err(LIMIT);
+            return Err(tr(LIMIT));
         }
         let tag = match node {
             Node::Strong(_) => "strong",
@@ -127,40 +127,40 @@ impl<'a> Content<'a> {
                 return Ok(());
             }
             Node::Text(text) => {
-                let p = node.position().ok_or(INVALID)?;
+                let p = node.position().ok_or(tr(INVALID))?;
                 self.text(out, p.start.offset..p.end.offset, &text.value);
                 return Ok(());
             }
             _ => {
                 if let Some((url, title, alt)) = self.resource(node) {
                     if out.len() + url.len() + title.map_or(0, str::len) > html_table::MAX_BYTES {
-                        return Err(LIMIT);
+                        return Err(tr(LIMIT));
                     }
                     if html_table::safe_url(url, alt.is_some()) {
                         if let Some(alt) = alt {
                             image(out, url, alt, title, Default::default(), None);
                         } else {
                             anchor(out, url, title);
-                            self.children(out, node.children().ok_or(INVALID)?)?;
+                            self.children(out, node.children().ok_or(tr(INVALID))?)?;
                             out.push_str("</a>");
                         }
                         return Ok(());
                     }
                 }
-                let p = node.position().ok_or(INVALID)?;
+                let p = node.position().ok_or(tr(INVALID))?;
                 out.push_str(&escape(&self.source[p.start.offset..p.end.offset]));
                 return Ok(());
             }
         };
         write!(out, "<{tag}>").unwrap();
-        self.children(out, node.children().ok_or(INVALID)?)?;
+        self.children(out, node.children().ok_or(tr(INVALID))?)?;
         write!(out, "</{tag}>").unwrap();
         Ok(())
     }
 
     fn children(&self, out: &mut String, children: &[Node]) -> Result<(), &'static str> {
         if out.len() > html_table::MAX_BYTES {
-            return Err(LIMIT);
+            return Err(tr(LIMIT));
         }
         let tags = html_tags(children, self.source);
         for (i, child) in children.iter().enumerate() {

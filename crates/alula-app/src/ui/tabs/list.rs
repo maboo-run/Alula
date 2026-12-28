@@ -1,5 +1,7 @@
 //! Keep the picker outside the scrollport so even an oversized tab is reachable.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 impl Workspace {
     pub(super) fn activate_file_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -24,7 +26,7 @@ impl Workspace {
             .small()
             .ghost()
             .icon(IconName::ChevronDown)
-            .tooltip("已打开的标签页")
+            .tooltip(tr("已打开的标签页"))
             .dropdown_menu_with_anchor(Corner::TopRight, move |mut menu, w, cx| {
                 let Some(view) = workspace.upgrade() else {
                     return menu;
@@ -38,8 +40,9 @@ impl Workspace {
                     .min_w(px(346.))
                     .max_w(px(370.));
                 if let Some(path) = s.merge_tab_path() {
-                    let label = format!(
+                    let label = tf!(
                         "合并 · {}",
+                        "Merge · {}",
                         filename(&path.file_name().unwrap_or_default().to_string_lossy(), 36)
                     );
                     let view = workspace.clone();

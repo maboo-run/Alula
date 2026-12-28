@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use navigation::{Evidence, Intent};
 
 pub(super) fn result_kind(result: &navigation::Resolution) -> &'static str {
@@ -6,32 +8,32 @@ pub(super) fn result_kind(result: &navigation::Resolution) -> &'static str {
 }
 
 pub(super) fn title(name: &str, intent: Intent) -> String {
-    if name == "本文件大纲" || intent == Intent::Smart {
+    if name == tr("本文件大纲") || intent == Intent::Smart {
         name.to_owned()
     } else {
-        format!("{name} 的{}", kind(intent))
+        tf!("{name} 的{}", "{name} · {}", kind(intent))
     }
 }
 
 fn kind(intent: Intent) -> &'static str {
     match intent {
-        Intent::References => "用法",
-        Intent::Interfaces => "接口",
-        Intent::Implementations => "实现",
-        _ => "定义",
+        Intent::References => tr("用法"),
+        Intent::Interfaces => tr("接口"),
+        Intent::Implementations => tr("实现"),
+        _ => tr("定义"),
     }
 }
 
 fn evidence(e: Evidence) -> &'static str {
     match e {
-        Evidence::LanguageServer => "语言服务器",
-        Evidence::File => "项目文件",
-        Evidence::Document => "文件内",
-        Evidence::Package => "已核对来源",
-        Evidence::MethodSet => "方法集",
-        Evidence::Promoted => "嵌入方法",
-        Evidence::PromotedPointer => "嵌入方法 · 指针",
-        Evidence::Spelling => "同名候选",
+        Evidence::LanguageServer => tr("语言服务器"),
+        Evidence::File => tr("项目文件"),
+        Evidence::Document => tr("文件内"),
+        Evidence::Package => tr("已核对来源"),
+        Evidence::MethodSet => tr("方法集"),
+        Evidence::Promoted => tr("嵌入方法"),
+        Evidence::PromotedPointer => tr("嵌入方法 · 指针"),
+        Evidence::Spelling => tr("同名候选"),
     }
 }
 
@@ -144,18 +146,22 @@ impl Workspace {
             .candidate_rows
             .get(self.reading.picked)
             .map_or_else(
-                || "没有匹配的结果".to_owned(),
+                || tr("没有匹配的结果").to_owned(),
                 |&index| {
                     let Some(picked) = r.targets.get(index) else {
                         let item = &r.deferred[index - r.targets.len()];
-                        return format!("选择后加载依赖源码  ·  {}", item.display());
+                        return tf!(
+                            "选择后加载依赖源码  ·  {}",
+                            "Select to load dependency source  ·  {}",
+                            item.display()
+                        );
                     };
                     format!(
                         "{}:{}  ·  {}",
                         picked.source.display(),
                         picked.position.row + 1,
                         if matches!(self.reading.route, Some(navigation_feedback::Route::Cached)) {
-                            "语言服务器 · 已缓存"
+                            tr("语言服务器 · 已缓存")
                         } else {
                             evidence(picked.evidence)
                         }
@@ -355,7 +361,7 @@ impl Workspace {
                                                 div()
                                                     .text_xs()
                                                     .text_color(cx.theme().muted_foreground)
-                                                    .child("同名"),
+                                                    .child(tr("同名")),
                                             )
                                         },
                                     ),
@@ -392,7 +398,7 @@ impl Workspace {
             (
                 p.title.clone(),
                 p.rows,
-                "点击框外或按 Esc 取消".to_owned(),
+                tr("点击框外或按 Esc 取消").to_owned(),
                 Some((&p.label, p.seconds?)),
             )
         };
@@ -481,14 +487,19 @@ impl Workspace {
                                 .text_xs()
                                 .flex_shrink_0()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!(
+                                .child(tf!(
                                     "{} 项{}",
+                                    "Results: {}{}",
                                     if count == total {
                                         count.to_string()
                                     } else {
                                         format!("{count}/{total}")
                                     },
-                                    if r.truncated { " · 部分结果" } else { "" }
+                                    if r.truncated {
+                                        tr(" · 部分结果")
+                                    } else {
+                                        ""
+                                    }
                                 )),
                         )
                     })
@@ -499,9 +510,9 @@ impl Workspace {
                             .ghost()
                             .icon(IconName::Close)
                             .tooltip(if loading {
-                                "取消查询 · Esc"
+                                tr("取消查询 · Esc")
                             } else {
-                                "关闭候选列表 · Esc"
+                                tr("关闭候选列表 · Esc")
                             })
                             .on_click(cx.listener(|s, _, w, cx| s.close_overlay(w, cx))),
                     ),
@@ -520,7 +531,7 @@ impl Workspace {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(div().min_w_0().flex_1().truncate().child(location))
-                    .when(!loading, |d| d.child("↑ ↓ 选择    ↵ 打开")),
+                    .when(!loading, |d| d.child(tr("↑ ↓ 选择    ↵ 打开"))),
             );
         // Keep the surrounding source legible. The backdrop only intercepts
         // the first outside click; closing a list must not jump through it.
@@ -579,7 +590,7 @@ fn loading_view(label: &str, seconds: u64, reduced: bool, cx: &App) -> AnyElemen
                     .text_xs()
                     .flex_shrink_0()
                     .text_color(cx.theme().muted_foreground)
-                    .child(format!("{seconds} 秒")),
+                    .child(tf!("{seconds} 秒", "{seconds} s")),
             )
         })
         .into_any_element()

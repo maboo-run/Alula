@@ -2,6 +2,7 @@
 //! document's height or the mouse-to-source mapping.
 use super::table::{Edit, Selection};
 use super::transform::Format;
+use alula_platform::i18n::tr;
 mod formatting;
 mod image_panel;
 mod image_toolbar;
@@ -468,7 +469,7 @@ impl Workspace {
             }
             if (m.platform || m.control) && matches!(key, "c" | "x") {
                 let Some(tsv) = selection.copied(&doc.blocks, &input.value()) else {
-                    self.status = "表格过大或列数不一致，请在源码中检查".into();
+                    self.status = tr("表格过大或列数不一致，请在源码中检查").into();
                     cx.notify();
                     return true;
                 };
@@ -767,7 +768,7 @@ impl Workspace {
             let selected = input.code_selection();
             if let Some(change) = doc.batch_list(&raw, selected.clone(), Some(kind), false) {
                 if change.range.is_empty() && !selected.is_empty() {
-                    self.status = "请在同一层列表内选择要转换的项目".into();
+                    self.status = tr("请在同一层列表内选择要转换的项目").into();
                     cx.notify();
                 } else {
                     self.apply_list_change(change, w, cx);
@@ -783,7 +784,7 @@ impl Workspace {
                 .next()
                 .is_some()
             {
-                self.status = "请在同一层列表内选择有效编号的项目".into();
+                self.status = tr("请在同一层列表内选择有效编号的项目").into();
                 cx.notify();
                 return;
             }
@@ -831,7 +832,7 @@ impl Workspace {
             Command::Edit(op) => {
                 let Some(sel) = selection else { return };
                 let Some(result) = sel.edit(op, &doc.blocks, &raw) else {
-                    self.status = "表格过大或列数不一致，请在源码中检查".into();
+                    self.status = tr("表格过大或列数不一致，请在源码中检查").into();
                     cx.notify();
                     return;
                 };
@@ -869,7 +870,7 @@ impl Workspace {
                 let (mut out, mut relative) = kind.apply(block, nl);
                 if matches!(kind, Format::Table) {
                     if out == block {
-                        self.status = "表格过大或格式不完整，已保留原文".into();
+                        self.status = tr("表格过大或格式不完整，已保留原文").into();
                         cx.notify();
                         return;
                     }

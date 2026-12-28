@@ -1,6 +1,7 @@
 //! Watch the private process group, including compiler and tsserver children.
 //! The sampler owns a shared group handle until it has stopped.
 use super::*;
+use alula_platform::tf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) const LIMIT_MIB: u64 = 2048;
@@ -15,7 +16,11 @@ pub(super) struct Watch {
 
 impl Watch {
     pub(super) fn message(&self) -> String {
-        format!("语言服务器进程组内存超过 {} MiB，已释放", self.limit_mib)
+        tf!(
+            "语言服务器进程组内存超过 {} MiB，已释放",
+            "Language server group exceeded {} MiB and was stopped",
+            self.limit_mib
+        )
     }
     pub(super) fn start(group: Arc<ProcessGroup>, limit_mib: u64) -> Self {
         let peak = Arc::new(AtomicU64::new(0));

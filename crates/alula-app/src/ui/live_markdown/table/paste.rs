@@ -1,6 +1,7 @@
 //! A rectangle is applied as one source change. The caller keeps ordinary
 //! multiline prose pasted at a single caret in that cell.
 use super::*;
+use alula_platform::i18n::tr;
 
 const TOO_BIG: &str = "表格过大，已取消粘贴。请分批粘贴或在源码中编辑";
 const INVALID: &str = "表格列数不一致，已取消粘贴。请在源码中检查";
@@ -9,7 +10,7 @@ const INVALID: &str = "表格列数不一致，已取消粘贴。请在源码中
 // contain tabs or line breaks. Keep only actual delimiters in the output.
 pub(super) fn decode(value: &str, internal: bool) -> Result<String, &'static str> {
     if value.len() > MAX_BYTES {
-        return Err(TOO_BIG);
+        return Err(tr(TOO_BIG));
     }
     let literal = internal || !value.contains(['\t', '\n', '\r']);
     let value = if literal {
@@ -38,7 +39,7 @@ pub(super) fn decode(value: &str, internal: bool) -> Result<String, &'static str
             }
             if quoted && chars.next_if_eq(&'"').is_none() {
                 if !matches!(chars.peek(), Some('\r' | '\n' | '\t') | None) {
-                    return Err("粘贴内容的引号未正确闭合");
+                    return Err(tr("粘贴内容的引号未正确闭合"));
                 }
                 quoted = false;
                 continue;
@@ -51,7 +52,7 @@ pub(super) fn decode(value: &str, internal: bool) -> Result<String, &'static str
             '\n' | '\r' | '\t' => {
                 fields += 1;
                 if fields > MAX_CELLS {
-                    return Err(TOO_BIG);
+                    return Err(tr(TOO_BIG));
                 }
                 out.push(if ch == '\t' { '\t' } else { '\n' });
                 first = true;
@@ -61,11 +62,11 @@ pub(super) fn decode(value: &str, internal: bool) -> Result<String, &'static str
         }
         escaped = ch == '\\' && !escaped;
         if out.len() > MAX_BYTES {
-            return Err(TOO_BIG);
+            return Err(tr(TOO_BIG));
         }
     }
     if quoted {
-        return Err("粘贴内容的引号未正确闭合");
+        return Err(tr("粘贴内容的引号未正确闭合"));
     }
     Ok(out)
 }
@@ -90,21 +91,21 @@ impl Selection {
             .max()
             .unwrap_or(1);
         if self.anchor != self.head && (height > self.rows().len() || width > self.cols().len()) {
-            return Err("粘贴范围超出选区，请扩大选区或单击起始单元格后粘贴");
+            return Err(tr("粘贴范围超出选区，请扩大选区或单击起始单元格后粘贴"));
         }
         let rows = self.grid.rows.max(first.row + height);
         let cols = self.grid.cols.max(first.col + width);
         if rows.saturating_mul(cols) > MAX_CELLS {
-            return Err(TOO_BIG);
+            return Err(tr(TOO_BIG));
         }
-        let mut sheet = self.sheet(blocks, text).ok_or(INVALID)?;
+        let mut sheet = self.sheet(blocks, text).ok_or(tr(INVALID))?;
         if width == 1 && height == 1 {
             if value
                 .len()
                 .saturating_mul(self.rows().len() * self.cols().len())
                 > MAX_BYTES
             {
-                return Err(TOO_BIG);
+                return Err(tr(TOO_BIG));
             }
             for row in &mut sheet.rows[self.rows()] {
                 for cell in &mut row[self.cols()] {
@@ -125,7 +126,7 @@ impl Selection {
                 }
             }
         }
-        sheet.serialize(first).ok_or(TOO_BIG)
+        sheet.serialize(first).ok_or(tr(TOO_BIG))
     }
 }
 

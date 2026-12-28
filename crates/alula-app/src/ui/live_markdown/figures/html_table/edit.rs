@@ -2,6 +2,7 @@
 //! validates one replacement, preserving untouched tags, attributes and values.
 use super::*;
 use crate::ui::live_markdown::table::Edit;
+use alula_platform::i18n::tr;
 
 type Change = Result<(Layout, usize), &'static str>;
 type Patch = (Range<usize>, String);
@@ -193,25 +194,25 @@ impl Layout {
         let mut out = String::with_capacity(self.raw.len());
         let mut pos = 0;
         for (range, replacement) in patches {
-            out.push_str(self.raw.get(pos..range.start).ok_or(INVALID)?);
+            out.push_str(self.raw.get(pos..range.start).ok_or(tr(INVALID))?);
             out.push_str(&replacement);
             pos = range.end;
             if out.len() > MAX_BYTES {
-                return Err(LIMIT);
+                return Err(tr(LIMIT));
             }
         }
         out.push_str(&self.raw[pos..]);
         if out.trim().lines().any(|line| line.trim().is_empty()) {
-            return Err(INVALID);
+            return Err(tr(INVALID));
         }
-        let mut next = layout(&out).map_err(|_| LIMIT)?;
+        let mut next = layout(&out).map_err(|_| tr(LIMIT))?;
         // Plain HTML tables use a different renderer. A neutral span keeps
         // this table interactive after the last merged cell is split/removed.
         if next.cells.iter().all(|c| c.spans.is_empty()) {
             out.insert_str(next.cells[0].element.start + 3, " colspan=\"1\"");
-            next = layout(&out).map_err(|_| LIMIT)?;
+            next = layout(&out).map_err(|_| tr(LIMIT))?;
         }
-        let index = next.at(row, col).ok_or(HOLE)?;
+        let index = next.at(row, col).ok_or(tr(HOLE))?;
         Ok((next, index))
     }
 
@@ -221,9 +222,9 @@ impl Layout {
     }
 
     pub fn edit_at(&self, index: usize, value: &str, caret: usize) -> Change {
-        let cell = self.cells.get(index).ok_or(INVALID)?;
+        let cell = self.cells.get(index).ok_or(tr(INVALID))?;
         if value.len() > MAX_BYTES {
-            return Err(LIMIT);
+            return Err(tr(LIMIT));
         }
         let value = value.replace("\r\n", "\n").replace('\r', "\n");
         let (next, i) = self.apply(
@@ -232,7 +233,7 @@ impl Layout {
             cell.cols.start,
         )?;
         if next.cells[i].text != value {
-            return Err(INVALID);
+            return Err(tr(INVALID));
         }
         Ok((next, i))
     }
@@ -250,10 +251,10 @@ impl Layout {
         let row = &self.rows[r];
         let html = &self.raw[row.clone()];
         if html.ends_with("/>") {
-            let name = html.get(1..3).ok_or(INVALID)?;
+            let name = html.get(1..3).ok_or(tr(INVALID))?;
             return Ok((row.end - 2..row.end, format!(">{value}</{name}>")));
         }
-        let end = row.start + html.rfind("</").ok_or(INVALID)?;
+        let end = row.start + html.rfind("</").ok_or(tr(INVALID))?;
         Ok((end..end, value))
     }
 
@@ -278,9 +279,9 @@ impl Layout {
     }
 
     pub fn split(&self, index: usize) -> Change {
-        let cell = self.cells.get(index).ok_or(INVALID)?;
+        let cell = self.cells.get(index).ok_or(tr(INVALID))?;
         if !cell.merged() {
-            return Err("请选择要拆分的合并单元格");
+            return Err(tr("请选择要拆分的合并单元格"));
         }
         let first = cell.resized(&self.raw, 1, 1, &self.raw[cell.content.clone()]);
         let mut patches = vec![(cell.element.clone(), first)];
@@ -305,11 +306,11 @@ impl Layout {
     }
 
     pub fn merge(&self, a: usize, b: usize) -> Change {
-        let (rows, cols) = self.selected(a, b).ok_or(INVALID)?;
+        let (rows, cols) = self.selected(a, b).ok_or(tr(INVALID))?;
         if a == b {
-            return Err("请选择至少两个单元格");
+            return Err(tr("请选择至少两个单元格"));
         }
-        let first = self.at(rows.start, cols.start).ok_or(HOLE)?;
+        let first = self.at(rows.start, cols.start).ok_or(tr(HOLE))?;
         let mut patches = Vec::new();
         let mut content = String::new();
         let mut area = 0;
@@ -328,7 +329,7 @@ impl Layout {
             }
         }
         if area != rows.len() * cols.len() {
-            return Err(HOLE);
+            return Err(tr(HOLE));
         }
         let cell = &self.cells[first];
         patches.push((
@@ -398,7 +399,7 @@ impl Layout {
 
     fn delete_rows(&self, rows: Range<usize>, col: usize) -> Change {
         if rows.len() == self.rows.len() {
-            return Err("请至少保留一行");
+            return Err(tr("请至少保留一行"));
         }
         let mut patches = Vec::new();
         for r in rows.clone() {
@@ -459,7 +460,7 @@ impl Layout {
     }
 
     pub fn change(&self, a: usize, b: usize, op: Edit) -> Change {
-        let (rows, cols) = self.selected(a, b).ok_or(INVALID)?;
+        let (rows, cols) = self.selected(a, b).ok_or(tr(INVALID))?;
         let width = self.x.len() - 1;
         if !matches!(op, Edit::Align(_) | Edit::AlignCells(_) | Edit::Clear)
             && self
@@ -469,7 +470,7 @@ impl Layout {
                 .sum::<usize>()
                 != width * self.rows.len()
         {
-            return Err(HOLE);
+            return Err(tr(HOLE));
         }
         let mut patches = Vec::new();
         let mut col = cols.start;
@@ -479,7 +480,7 @@ impl Layout {
             Edit::RemoveRows => return self.delete_rows(rows, col),
             Edit::RemoveColumns => {
                 if cols.len() == width {
-                    return Err("请至少保留一列");
+                    return Err(tr("请至少保留一列"));
                 }
                 for c in &self.cells {
                     let n = overlap(&c.cols, &cols);
@@ -501,7 +502,7 @@ impl Layout {
                     ":---" => "left",
                     ":---:" => "center",
                     "---:" => "right",
-                    _ => return Err(INVALID),
+                    _ => return Err(tr(INVALID)),
                 };
                 let whole_column = matches!(op, Edit::Align(_));
                 for c in &self.cells {

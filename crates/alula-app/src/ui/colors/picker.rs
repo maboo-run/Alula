@@ -1,6 +1,7 @@
 //! Continuous HSV picker. Keep the unrounded components during a drag so that
 //! crossing black or a neutral gray does not lose the selected hue.
 use super::*;
+use alula_platform::i18n::tr;
 
 const WIDTH: f32 = 240.;
 const HEIGHT: f32 = 132.;
@@ -130,7 +131,11 @@ impl Workspace {
                         .border_color(cx.theme().border)
                         .bg(draft),
                 )
-                .label(if accent { "自定义" } else { "选色" }),
+                .label(if accent {
+                    tr("自定义")
+                } else {
+                    tr("选色")
+                }),
         )
         .open(
             self.palette
@@ -336,9 +341,9 @@ impl Workspace {
                             .debug_selector(|| "finish-color".into())
                             .small()
                             .label(if matches!(p.target, Target::Accent) {
-                                "应用"
+                                tr("应用")
                             } else {
-                                "完成"
+                                tr("完成")
                             })
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 s.finish_palette(current, w, cx);

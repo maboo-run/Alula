@@ -1,6 +1,8 @@
 //! Small, bounded descriptions of Go types. Resolve imports in the declaration
 //! file, but resolve a substituted type argument where it was supplied.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use std::rc::Rc;
 
 #[derive(Clone, Debug)]
@@ -106,7 +108,7 @@ impl Packages {
         check_cancel(search.q.cancel)?;
         let mut result = Receiver::namespace(Package::of(source));
         match shape {
-            Shape::Unknown => anyhow::bail!("当前表达式的类型尚无法确定"),
+            Shape::Unknown => anyhow::bail!(tr("当前表达式的类型尚无法确定")),
             Shape::Elements(inner) => {
                 result.element = Some(Rc::new(
                     self.instantiate(search, source, inner, parameters, context)?,
@@ -118,14 +120,18 @@ impl Packages {
                         .arguments
                         .get(i)
                         .map(|t| t.as_ref().clone())
-                        .with_context(|| format!("缺少类型参数 {name}"));
+                        .with_context(|| {
+                            tf!("缺少类型参数 {name}", "Missing type parameter {name}")
+                        });
                 }
                 if let Some((alias, ty)) = name.split_once('.') {
                     let import = self.files[source]
                         .imports
                         .get(alias)
                         .cloned()
-                        .with_context(|| format!("无法定位 {name} 的导入"))?;
+                        .with_context(|| {
+                            tf!("无法定位 {name} 的导入", "Can’t locate import for {name}")
+                        })?;
                     result.pkg = self.imported(search, source, &import)?;
                     result.name = ty.to_owned();
                 } else {

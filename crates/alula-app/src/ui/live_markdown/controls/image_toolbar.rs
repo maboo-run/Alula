@@ -1,5 +1,6 @@
 //! The toolbar follows the painted image, independently of the text caret.
 use super::*;
+use alula_platform::i18n::tr;
 use embeds::ImageAlign;
 
 impl Marker {
@@ -86,7 +87,7 @@ impl Workspace {
         if let Some(bitmap) = &hit.target.bitmap {
             bitmap.copy_image(cx);
         } else {
-            self.status = "图片尚未加载，无法复制".into();
+            self.status = tr("图片尚未加载，无法复制").into();
         }
         if self.tools.editing {
             self.reader.update(cx, |r, cx| r.focus(w, cx));
@@ -174,32 +175,32 @@ impl Workspace {
             }))
             .when(editing, |d| {
                 d.child(
-                    button("image-edit", "icons/alula-edit.svg", "修改链接")
+                    button("image-edit", "icons/alula-edit.svg", tr("修改链接"))
                         .on_click(cx.listener(|s, _, w, cx| s.edit_active_image(w, cx))),
                 )
                 .child(divider())
                 .child(align(
                     "image-left",
                     "icons/alula-left.svg",
-                    "左对齐",
+                    tr("左对齐"),
                     ImageAlign::Left,
                 ))
                 .child(align(
                     "image-center",
                     "icons/alula-center.svg",
-                    "居中",
+                    tr("居中"),
                     ImageAlign::Center,
                 ))
                 .child(align(
                     "image-right",
                     "icons/alula-right.svg",
-                    "右对齐",
+                    tr("右对齐"),
                     ImageAlign::Right,
                 ))
                 .child(divider())
             })
             .child(
-                button("image-copy", "icons/copy.svg", "复制图片")
+                button("image-copy", "icons/copy.svg", tr("复制图片"))
                     .disabled(hit.target.bitmap.is_none())
                     .on_click(cx.listener(|s, _, w, cx| {
                         s.copy_active_image(w, cx);
@@ -207,7 +208,7 @@ impl Workspace {
             )
             .when(editing, |d| {
                 d.child(
-                    button("image-delete", "icons/alula-trash.svg", "删除图片")
+                    button("image-delete", "icons/alula-trash.svg", tr("删除图片"))
                         .on_click(cx.listener(|s, _, w, cx| s.delete_active_image(w, cx))),
                 )
             });

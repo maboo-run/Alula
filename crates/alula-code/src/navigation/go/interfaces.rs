@@ -1,6 +1,8 @@
 //! Resolve embedded interfaces in the declaring file's import scope. Keep the
 //! method location separate from the interface that constrains the receiver.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use std::collections::BTreeMap;
 
 pub(super) struct Method {
@@ -50,7 +52,7 @@ impl Packages {
             if !seen.insert((owner.clone(), name.clone())) {
                 continue;
             }
-            ensure!(seen.len() <= 64, "接口嵌入层级超出限制");
+            ensure!(seen.len() <= 64, tr("接口嵌入层级超出限制"));
             self.scan(search, &owner)?;
             let mut found = false;
             for (id, facts) in &self.files {
@@ -61,10 +63,12 @@ impl Packages {
                     found = true;
                     for parent in parents {
                         if let Some((alias, ty)) = parent.split_once('.') {
-                            let import = facts
-                                .imports
-                                .get(alias)
-                                .with_context(|| format!("无法定位嵌入接口 {parent} 的导入"))?;
+                            let import = facts.imports.get(alias).with_context(|| {
+                                tf!(
+                                    "无法定位嵌入接口 {parent} 的导入",
+                                    "Can’t locate import for embedded interface {parent}"
+                                )
+                            })?;
                             let package =
                                 Modules::read(id).resolve_import(id, import, &self.paths)?;
                             queue.push((package, ty.to_owned()));
@@ -82,11 +86,17 @@ impl Packages {
                         signature: d.signature.clone(),
                         locations: Vec::new(),
                     });
-                    ensure!(method.signature == d.signature, "嵌入接口存在冲突签名");
+                    ensure!(method.signature == d.signature, tr("嵌入接口存在冲突签名"));
                     method.locations.push((id.clone(), d.pos));
                 }
             }
-            ensure!(found, "无法核对嵌入接口 {name} 的完整方法集");
+            ensure!(
+                found,
+                tf!(
+                    "无法核对嵌入接口 {name} 的完整方法集",
+                    "Can’t verify full method set of embedded interface {name}"
+                )
+            );
         }
         Ok(methods)
     }
@@ -230,7 +240,7 @@ impl Packages {
             required
                 .keys()
                 .next()
-                .context("未找到可核对的接口方法集")?
+                .context(tr("未找到可核对的接口方法集"))?
                 .clone()
         };
         // Do not spend the document cache on unrelated files during the

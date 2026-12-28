@@ -1,5 +1,6 @@
 //! Preferences shared by the workbench and live terminal sessions.
 use super::*;
+use alula_platform::i18n::tr;
 
 pub(super) const EDITOR_SAMPLE: &str = r#"const Currency = "CNY" // 订单币种
 func Total(order Order) int {
@@ -11,36 +12,69 @@ func Total(order Order) int {
 pub(super) fn editor_sample(key: &str) -> (&'static str, &'static [alula_code::Highlight]) {
     use std::sync::OnceLock;
     type Tokens = OnceLock<Vec<alula_code::Highlight>>;
-    static GO: Tokens = OnceLock::new();
-    static HTML: Tokens = OnceLock::new();
-    static RUST: Tokens = OnceLock::new();
+    static GO: [Tokens; 2] = [const { OnceLock::new() }; 2];
+    static HTML: [Tokens; 2] = [const { OnceLock::new() }; 2];
+    static RUST: [Tokens; 2] = [const { OnceLock::new() }; 2];
     // Keep every example the same height so the clicked swatch stays put.
+    let english = alula_platform::i18n::english();
     let (cache, path, text) = match key {
         "tag" | "attribute" => (
             &HTML,
             "preview.html",
-            r#"<!-- 订单摘要 -->
+            if english {
+                r#"<!-- Order summary -->
+<article class="order">
+    <h2>Order total</h2>
+    <span title="CNY">￥42</span>
+    <button>Confirm</button>
+</article>"#
+            } else {
+                r#"<!-- 订单摘要 -->
 <article class="order">
     <h2>订单总价</h2>
     <span title="人民币">￥42</span>
     <button>确认</button>
-</article>"#,
+</article>"#
+            },
         ),
         "string.escape" | "comment.doc" => (
             &RUST,
             "preview.rs",
-            r#"/// 生成订单摘要
+            if english {
+                r#"/// Build an order summary
+fn summary(price: u32) -> String {
+    let unit = "CNY";
+    let text = "Order total\n";
+    format!("{text}{price} {unit}")
+}"#
+            } else {
+                r#"/// 生成订单摘要
 fn summary(price: u32) -> String {
     let unit = "CNY";
     let text = "订单总价\n";
     format!("{text}{price} {unit}")
-}"#,
+}"#
+            },
         ),
-        _ => (&GO, "preview.go", EDITOR_SAMPLE),
+        _ => (
+            &GO,
+            "preview.go",
+            if english {
+                r#"const Currency = "CNY" // Order currency
+func Total(order Order) int {
+    price := order.Price * 2
+    if order.Free == true { return 0 }
+    return price
+}"#
+            } else {
+                EDITOR_SAMPLE
+            },
+        ),
     };
     (
         text,
-        cache.get_or_init(|| alula_code::highlight(Path::new(path), text).unwrap_or_default()),
+        cache[usize::from(english)]
+            .get_or_init(|| alula_code::highlight(Path::new(path), text).unwrap_or_default()),
     )
 }
 
@@ -67,16 +101,16 @@ impl Workspace {
                 .background_executor()
                 .spawn(async move {
                     let Ok(repo) = Repository::open_with_git(path, git) else {
-                        return std::array::from_fn(|_| "无法读取仓库".to_owned());
+                        return std::array::from_fn(|_| tr("无法读取仓库").to_owned());
                     };
                     let [author, committer] = repo.user_identities();
                     let base = repo.personal_branch_base().ok().flatten();
                     [
-                        author.unwrap_or_else(|| "未配置".into()),
-                        committer.unwrap_or_else(|| "未配置".into()),
+                        author.unwrap_or_else(|| tr("未配置").into()),
+                        committer.unwrap_or_else(|| tr("未配置").into()),
                         base.as_deref()
                             .map(branches::short)
-                            .unwrap_or("无可用基准")
+                            .unwrap_or(tr("无可用基准"))
                             .into(),
                     ]
                 })
@@ -97,15 +131,15 @@ impl Workspace {
                 .py_2()
                 .text_color(cx.theme().muted_foreground)
                 .child(if self.root.is_some() && !self.plain_folder {
-                    "正在读取…"
+                    tr("正在读取…")
                 } else {
-                    "打开仓库后显示作者和提交人"
+                    tr("打开仓库后显示作者和提交人")
                 })
                 .into_any_element();
         };
         div()
             .children(
-                ["作者", "提交人", "个人提交的比较基准"]
+                [tr("作者"), tr("提交人"), tr("个人提交的比较基准")]
                     .into_iter()
                     .zip(values)
                     .map(|(label, value)| {
@@ -129,9 +163,9 @@ impl Workspace {
         };
         let mono = matches!(target, FontTarget::Code | FontTarget::Terminal);
         let default = if mono {
-            "系统等宽字体"
+            tr("系统等宽字体")
         } else {
-            "系统默认字体"
+            tr("系统默认字体")
         };
         Button::new(id)
             .debug_selector(|| id.into())
@@ -199,14 +233,14 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_2()
-            .child(self.settings_row("代码字体", font, cx))
+            .child(self.settings_row(tr("代码字体"), font, cx))
             .child(
                 self.settings_row(
-                    "基础配色",
+                    tr("基础配色"),
                     div()
                         .flex()
                         .gap_1()
-                        .children(["经典", "极光"].into_iter().enumerate().map(|(i, label)| {
+                        .children([tr("经典"), tr("极光")].into_iter().enumerate().map(|(i, label)| {
                             Button::new(("scheme", i))
                                 .label(label)
                                 .small()
@@ -239,7 +273,7 @@ impl Workspace {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("浅色和深色分别选择方案。单独设置的语言颜色优先于全局，未设置的颜色沿用基础配色。"),
+                    .child(tr("浅色和深色分别选择方案。单独设置的语言颜色优先于全局，未设置的颜色沿用基础配色。")),
             ).child(self.color_controls(false,cx))
             .into_any_element()
     }
@@ -275,13 +309,13 @@ impl Workspace {
 
     pub(super) fn diagnostics(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = if self.root.is_none() {
-            "未打开项目"
+            tr("未打开项目")
         } else if self.plain_folder {
-            "普通文件夹不建立索引"
+            tr("普通文件夹不建立索引")
         } else if self.index_ready {
-            "已就绪"
+            tr("已就绪")
         } else {
-            "尚未就绪"
+            tr("尚未就绪")
         };
         div()
             .flex()
@@ -289,24 +323,24 @@ impl Workspace {
             .gap_2()
             .child(
                 self.settings_row(
-                    "本地符号索引",
+                    tr("本地符号索引"),
                     div().flex().items_center().gap_2().child(state).child(
                         Button::new("refresh-symbols")
                             .small()
-                            .label("更新索引")
+                            .label(tr("更新索引"))
                             .disabled(self.root.is_none() || self.index_path.is_none())
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.start_index();
-                                s.toast("正在更新符号索引…", cx);
+                                s.toast(tr("正在更新符号索引…"), cx);
                                 cx.notify()
                             })),
                     ),
                     cx,
                 ),
             )
-            .child(self.settings_row("项目文件", self.files.len().to_string(), cx))
+            .child(self.settings_row(tr("项目文件"), self.files.len().to_string(), cx))
             .child(self.settings_row(
-                "打开的标签",
+                tr("打开的标签"),
                 self.reading.tabs.paths().len().to_string(),
                 cx,
             ))
@@ -316,12 +350,12 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child("当前项目的 Git 操作")
+                    .child(tr("当前项目的 Git 操作"))
                     .child(
                         Button::new("clear-diagnostics")
                             .small()
                             .ghost()
-                            .label("清空记录")
+                            .label(tr("清空记录"))
                             .disabled(self.log.is_empty())
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.log.clear();
@@ -336,10 +370,10 @@ impl Workspace {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("仅在内存中保留最近 100 条，切换项目后清空。"),
+                    .child(tr("仅在内存中保留最近 100 条，切换项目后清空。")),
             )
             .when(self.log.is_empty(), |d| {
-                d.child(div().py_3().child("暂无记录"))
+                d.child(div().py_3().child(tr("暂无记录")))
             })
             .children(
                 self.log

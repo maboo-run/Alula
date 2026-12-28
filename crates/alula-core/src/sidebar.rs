@@ -1,4 +1,6 @@
 use crate::{Change, ConflictVersions, RefKind, Reference, Repository, Snapshot, path_from_git};
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -200,14 +202,14 @@ impl Repository {
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
             !message.trim().is_empty() && !expected.is_empty(),
-            "提交说明或暂存区为空"
+            tr("提交说明或暂存区为空")
         );
         self.write(|| {
             let head = self.git(&["symbolic-ref", "--quiet", "HEAD"])?;
             anyhow::ensure!(
                 String::from_utf8_lossy(&head).trim_end() == format!("refs/heads/{branch}")
                     && self.index_diff()? == expected,
-                "分支或暂存区已变化，请刷新并重新核对"
+                tr("分支或暂存区已变化，请刷新并重新核对")
             );
             self.git(&["commit", "-m", message])?;
             Ok(())
@@ -244,7 +246,7 @@ impl Repository {
         resolutions: &BTreeMap<PathBuf, (ConflictVersions, String)>,
     ) -> anyhow::Result<()> {
         self.write(|| {
-            anyhow::ensure!(!files.is_empty(), "没有可操作的文件");
+            anyhow::ensure!(!files.is_empty(), tr("没有可操作的文件"));
             let changes = self.status()?;
             let current: BTreeMap<_, _> = changes.iter().map(|c| (&c.path, c)).collect();
             let args = if !staged {
@@ -258,20 +260,23 @@ impl Repository {
             for file in files {
                 anyhow::ensure!(
                     current.get(&file.path) == Some(&file),
-                    "文件状态已改变，请刷新后重试"
+                    tr("文件状态已改变，请刷新后重试")
                 );
                 self.validate_worktree_path(&file.path)?;
                 if file.conflicted() && !staged {
                     let (versions, text) = resolutions
                         .get(&file.path)
-                        .ok_or_else(|| anyhow::anyhow!("请先解决冲突"))?;
+                        .ok_or_else(|| anyhow::anyhow!(tr("请先解决冲突")))?;
                     anyhow::ensure!(
                         self.conflict_versions(&file.path)? == *versions
                             && self.read_file(&file.path)? == text.as_bytes(),
-                        "文件或索引已改变，请重新核对合并结果"
+                        tr("文件或索引已改变，请重新核对合并结果")
                     );
                 } else {
-                    anyhow::ensure!(file.whole_file(staged), "请单独核对部分暂存或重命名的文件");
+                    anyhow::ensure!(
+                        file.whole_file(staged),
+                        tr("请单独核对部分暂存或重命名的文件")
+                    );
                 }
                 args.push(file.path.as_os_str().to_owned());
             }
@@ -354,7 +359,7 @@ impl Repository {
         use anyhow::ensure;
         ensure!(
             !paths.is_empty() && !message.trim().is_empty(),
-            "请选择文件并填写提交说明"
+            tr("请选择文件并填写提交说明")
         );
         self.write(|| {
             let current = self.snapshot()?;
@@ -371,11 +376,11 @@ impl Repository {
                     && String::from_utf8_lossy(&self.git(&["symbolic-ref", "--quiet", "HEAD"])?)
                         .trim_end()
                         == branch,
-                "当前分支已变化，请刷新并重新核对"
+                tr("当前分支已变化，请刷新并重新核对")
             );
             ensure!(
                 !current.changes.iter().any(Change::conflicted),
-                "请先解决冲突"
+                tr("请先解决冲突")
             );
             let mut intent = crate::os_args(&["add", "--intent-to-add", "--"]);
             let mut args = crate::os_args(&["commit", "--only", "-m", message, "--"]);
@@ -385,17 +390,20 @@ impl Repository {
                     .changes
                     .iter()
                     .find(|c| &c.path == path)
-                    .ok_or_else(|| anyhow::anyhow!("文件已变化，请刷新并重新核对"))?;
+                    .ok_or_else(|| anyhow::anyhow!(tr("文件已变化，请刷新并重新核对")))?;
                 ensure!(
                     (change.whole_file(false) || change.whole_file(true))
                         && current.same_change(expected, path, change.in_scope(true)),
-                    "文件已变化或部分暂存，请重新核对 {}",
-                    path.display()
+                    tf!(
+                        "文件已变化或部分暂存，请重新核对 {}",
+                        "File changed or partially staged. Review {}",
+                        path.display()
+                    )
                 );
                 if change.untracked() {
                     ensure!(
                         self.root().join(path).symlink_metadata()?.is_file(),
-                        "新增文件仅支持普通文件"
+                        tr("新增文件仅支持普通文件")
                     );
                     intent.push(path.into());
                 }

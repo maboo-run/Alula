@@ -2,6 +2,7 @@
 //! one editable HTML block. The caller applies it in one undo step.
 use super::*;
 use crate::ui::live_markdown::figures::html_table;
+use alula_platform::i18n::tr;
 use std::fmt::Write;
 
 mod content;
@@ -17,33 +18,33 @@ impl Selection {
     ) -> Result<(String, usize), &'static str> {
         let g = self.grid;
         if self.head == self.anchor {
-            return Err("请选择至少两个单元格");
+            return Err(tr("请选择至少两个单元格"));
         }
         if [self.head, self.anchor]
             .iter()
             .any(|s| s.row >= g.rows || s.col >= g.cols)
         {
-            return Err(INVALID);
+            return Err(tr(INVALID));
         }
         if doc.imported_diagrams >= figures::MAX_IMPORTED {
-            return Err("合并表格和图表的预览数量已达上限");
+            return Err(tr("合并表格和图表的预览数量已达上限"));
         }
-        let raw = text.get(g.start..g.end).ok_or(INVALID)?;
+        let raw = text.get(g.start..g.end).ok_or(tr(INVALID))?;
         if raw.len() > html_table::MAX_BYTES
             || g.rows > html_table::MAX_ROWS
             || g.cols > html_table::MAX_COLS
         {
-            return Err(LIMIT);
+            return Err(tr(LIMIT));
         }
-        let sheet = self.sheet(&doc.blocks, text).ok_or(INVALID)?;
+        let sheet = self.sheet(&doc.blocks, text).ok_or(tr(INVALID))?;
         if !sheet.header.trim().is_empty() || !sheet.continuation.trim().is_empty() {
-            return Err("请将表格移出引用或列表标记后再合并");
+            return Err(tr("请将表格移出引用或列表标记后再合并"));
         }
         let (source, offset) = content::source(doc, text, g);
-        let root = markdown::to_mdast(source, &options()).map_err(|_| INVALID)?;
+        let root = markdown::to_mdast(source, &options()).map_err(|_| tr(INVALID))?;
         let (table, content) = content::Content::parse(&root, source, offset, doc, g)?;
         if table.children.len() != g.rows || table.align.len() != g.cols {
-            return Err(INVALID);
+            return Err(tr(INVALID));
         }
         let rows = self.rows();
         let cols = self.cols();
@@ -77,7 +78,7 @@ impl Selection {
                     for other in &table.children[rows.clone()] {
                         for cell in other
                             .children()
-                            .ok_or(INVALID)?
+                            .ok_or(tr(INVALID))?
                             .iter()
                             .take(cols.end)
                             .skip(cols.start)
@@ -86,19 +87,19 @@ impl Selection {
                             content.append_cell(&mut out, cell, separate)?;
                         }
                     }
-                } else if let Some(cell) = row.children().ok_or(INVALID)?.get(c) {
+                } else if let Some(cell) = row.children().ok_or(tr(INVALID))?.get(c) {
                     content.append_cell(&mut out, cell, false)?;
                 }
                 write!(out, "</{tag}>").unwrap();
             }
             out.push_str("</tr>");
             if out.len() > html_table::MAX_BYTES {
-                return Err(LIMIT);
+                return Err(tr(LIMIT));
             }
         }
         write!(out, "{next}</table>").unwrap();
         if !html_table::supported(&out) {
-            return Err(LIMIT);
+            return Err(tr(LIMIT));
         }
         // HTML blocks consume subsequent Markdown until the next blank line.
         if text[g.end..]

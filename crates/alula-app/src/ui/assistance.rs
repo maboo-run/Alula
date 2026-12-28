@@ -1,4 +1,5 @@
 use super::*;
+use alula_platform::i18n::tr;
 use gpui_component::input::{CompletionEdit, RopeExt};
 use navigation::lsp::{
     self,
@@ -258,7 +259,7 @@ impl Workspace {
             return;
         }
         if !a.yaml && !a.worker.as_ref().is_some_and(|worker| worker.format) {
-            self.toast("当前语言服务器尚未提供文档格式化", cx);
+            self.toast(tr("当前语言服务器尚未提供文档格式化"), cx);
             return;
         }
         a.signature = None;
@@ -308,7 +309,7 @@ impl Workspace {
             );
             r.sync_code_scroll(scroll, cx);
         });
-        self.toast("已格式化文档", cx);
+        self.toast(tr("已格式化文档"), cx);
         cx.notify();
     }
     pub(super) fn assistance_key(

@@ -1,5 +1,7 @@
 //! Count the source buffer once per revision, shared by all Markdown views.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use unicode_segmentation::UnicodeSegmentation;
 
 fn counts(source: &str) -> (usize, usize) {
@@ -84,11 +86,14 @@ impl Workspace {
                 .debug_selector(move || format!("markdown-count-{words}-{chars}"))
                 .flex_shrink_0()
                 .mr_2()
-                .child(format!("{words} 词 · {chars} 字符"))
+                .child(tf!(
+                    "{words} 词 · {chars} 字符",
+                    "Words: {words} · Characters: {chars}"
+                ))
                 .tooltip(|w, cx| {
-                    gpui_component::tooltip::Tooltip::new(
+                    gpui_component::tooltip::Tooltip::new(tr(
                         "按 Markdown 源码统计，汉字、假名和韩文逐字计，英文按词计。字符不含空白。",
-                    )
+                    ))
                     .build(w, cx)
                 })
                 .into_any_element(),

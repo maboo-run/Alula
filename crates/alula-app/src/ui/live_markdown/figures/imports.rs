@@ -1,5 +1,6 @@
 //! Translate a bounded, declarative subset directly into the existing layout
 //! engine's graph. Labels never round-trip through another diagram language.
+use alula_platform::i18n::tr;
 use anyhow::{Context, Result, ensure};
 use mermaid_rs_renderer::{
     DiagramKind, Direction, Edge, EdgeArrowhead, EdgeDecoration, EdgeStyle, Graph, NodeShape,
@@ -23,8 +24,11 @@ impl Import {
         if let Some(id) = self.ids.get(name) {
             return Ok(id.clone());
         }
-        ensure!(self.ids.len() < 96, "图表最多支持 96 个节点");
-        ensure!(name.len() <= 512 && !name.is_empty(), "节点名为空或过长");
+        ensure!(self.ids.len() < 96, tr("图表最多支持 96 个节点"));
+        ensure!(
+            name.len() <= 512 && !name.is_empty(),
+            tr("节点名为空或过长")
+        );
         let id = format!("n{}", self.ids.len());
         self.graph.ensure_node(&id, Some(name.into()), Some(shape));
         self.ids.insert(name.into(), id.clone());
@@ -32,7 +36,7 @@ impl Import {
     }
 
     fn push(&mut self, edge: Edge) -> Result<()> {
-        ensure!(self.graph.edges.len() < 128, "图表最多支持 128 条边");
+        ensure!(self.graph.edges.len() < 128, tr("图表最多支持 128 条边"));
         self.graph.edges.push(edge);
         Ok(())
     }
@@ -85,7 +89,7 @@ pub(super) fn plantuml(text: &str) -> Result<Graph> {
         .first()
         .is_some_and(|s| *s == "@startuml" || s.starts_with("@startuml "))
     {
-        ensure!(lines.pop() == Some("@enduml"), "缺少 @enduml");
+        ensure!(lines.pop() == Some("@enduml"), tr("缺少 @enduml"));
         lines.remove(0);
     }
     let mut import = Import::default();
@@ -93,7 +97,7 @@ pub(super) fn plantuml(text: &str) -> Result<Graph> {
     let mut sequence = false;
     let mut links = Vec::new();
     for line in lines {
-        ensure!(line.len() <= 1024, "PlantUML 单行过长");
+        ensure!(line.len() <= 1024, tr("PlantUML 单行过长"));
         if let Some(c) = DECL.captures(line) {
             let class = matches!(&c[1], "class" | "interface" | "enum" | "abstract class");
             classes |= class;
@@ -111,11 +115,15 @@ pub(super) fn plantuml(text: &str) -> Result<Graph> {
             import.graph.ensure_node(&id, Some(label), None);
         } else if line == "autonumber" {
             sequence = true;
-            ensure!(links.is_empty(), "请将 autonumber 放在消息之前");
+            ensure!(links.is_empty(), tr("请将 autonumber 放在消息之前"));
             import.graph.sequence_autonumber = Some(1);
         } else if let Some((op @ ("activate" | "deactivate"), id)) = line.split_once(' ') {
             sequence = true;
-            let participant = import.ids.get(id.trim()).context("请先声明参与者")?.clone();
+            let participant = import
+                .ids
+                .get(id.trim())
+                .context(tr("请先声明参与者"))?
+                .clone();
             import.graph.sequence_activations.push(SequenceActivation {
                 participant,
                 index: links.len(),
@@ -126,7 +134,9 @@ pub(super) fn plantuml(text: &str) -> Result<Graph> {
                 },
             });
         } else {
-            let c = LINK.captures(line).context("暂不支持此 PlantUML 语句")?;
+            let c = LINK
+                .captures(line)
+                .context(tr("暂不支持此 PlantUML 语句"))?;
             let arrow = &c[3];
             classes |= arrow == "--"
                 || arrow.contains(['.', '|', 'o', '*'])
@@ -138,8 +148,8 @@ pub(super) fn plantuml(text: &str) -> Result<Graph> {
             links.push((left, right, c));
         }
     }
-    ensure!(!(classes && sequence), "不能混用时序图与类图语法");
-    ensure!(!import.graph.nodes.is_empty(), "缺少节点");
+    ensure!(!(classes && sequence), tr("不能混用时序图与类图语法"));
+    ensure!(!import.graph.nodes.is_empty(), tr("缺少节点"));
     if classes {
         import.graph.kind = DiagramKind::Class;
     } else {

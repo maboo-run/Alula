@@ -1,4 +1,5 @@
 use super::*;
+use alula_platform::i18n::tr;
 use gpui_component::menu::ContextMenuExt;
 use std::collections::HashMap;
 
@@ -231,7 +232,7 @@ impl Workspace {
             .update(cx, |s, cx| s.set_value(filter, w, cx));
         self.branch_query.update(cx, |s, cx| s.set_value("", w, cx));
         self.log_query.update(cx, |i, cx| {
-            i.set_placeholder("作者、内容或提交号", w, cx);
+            i.set_placeholder(tr("作者、内容或提交号"), w, cx);
             i.set_value(log.to_owned(), w, cx)
         });
         self.branch_groups = [true; 3];
@@ -342,7 +343,7 @@ impl Workspace {
                                     .icon(IconName::Close)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("关闭项目")
+                                    .tooltip(tr("关闭项目"))
                                     .on_click(cx.listener(move |s, _, w, cx| {
                                         cx.stop_propagation();
                                         s.close_project(&closing, w, cx)
@@ -353,9 +354,9 @@ impl Workspace {
                                 let pin = pin.clone();
                                 menu.item(
                                     PopupMenuItem::new(if pinned {
-                                        "取消置顶项目"
+                                        tr("取消置顶项目")
                                     } else {
-                                        "置顶项目"
+                                        tr("置顶项目")
                                     })
                                     .on_click(
                                         move |_, _, cx| {
@@ -377,7 +378,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::Plus)
-                            .tooltip("打开最近项目、文件夹或文件"),
+                            .tooltip(tr("打开最近项目、文件夹或文件")),
                     )
                     .open(self.overlay == Overlay::Projects)
                     .on_open_change(cx.listener(|s, open: &bool, w, cx| {
@@ -425,9 +426,9 @@ impl Workspace {
                     || self.editing_conflict))
         {
             if overlay == Overlay::Projects && self.dialog == Dialog::None {
-                self.warn_switch("切换项目", cx);
+                self.warn_switch(tr("切换项目"), cx);
             } else {
-                self.status = "请先保存或取消当前编辑".into();
+                self.status = tr("请先保存或取消当前编辑").into();
                 cx.notify();
             }
             return;

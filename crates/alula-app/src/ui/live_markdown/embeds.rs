@@ -1,6 +1,7 @@
 //! The reader and editable projection consume the same source ranges. Only
 //! opaque indices go into TextView. Never give its URL loader project input.
 use super::*;
+use alula_platform::i18n::tr;
 use base64::Engine;
 use regex::Regex;
 use std::{collections::HashMap, path::Component, sync::LazyLock};
@@ -116,22 +117,22 @@ pub(super) fn decode(url: &str, base: Option<&Base>) -> anyhow::Result<figures::
     let bytes = if let Some(data) = url.strip_prefix("data:image/") {
         let (format, payload) = data
             .split_once(";base64,")
-            .ok_or_else(|| anyhow::anyhow!("图片编码无效"))?;
+            .ok_or_else(|| anyhow::anyhow!(tr("图片编码无效")))?;
         anyhow::ensure!(
             matches!(format, "png" | "jpeg" | "webp" | "gif") && payload.len() <= LIMIT,
-            "不支持的内嵌图片"
+            tr("不支持的内嵌图片")
         );
         base64::engine::general_purpose::STANDARD.decode(payload)?
     } else {
         let source = &base
-            .ok_or_else(|| anyhow::anyhow!("当前版本无图片上下文"))?
+            .ok_or_else(|| anyhow::anyhow!(tr("当前版本无图片上下文")))?
             .source;
         let path = source
             .git_path()
             .and_then(|doc| relative_path(doc, url))
-            .ok_or_else(|| anyhow::anyhow!("请使用项目内相对路径或公网 HTTPS 地址"))?;
+            .ok_or_else(|| anyhow::anyhow!(tr("请使用项目内相对路径或公网 HTTPS 地址")))?;
         let bytes = alula_code::read_file_bytes(source.root(), &path, LIMIT)
-            .map_err(|_| anyhow::anyhow!("图片不存在或无法读取"))?;
+            .map_err(|_| anyhow::anyhow!(tr("图片不存在或无法读取")))?;
         return bitmap(&path, bytes);
     };
     bitmap(Path::new(""), bytes)
@@ -187,12 +188,12 @@ pub(super) fn decode_file(path: &Path, bytes: &[u8]) -> anyhow::Result<Arc<Rende
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
     {
-        anyhow::ensure!(bytes.len() <= 1024 * 1024, "SVG 过大");
+        anyhow::ensure!(bytes.len() <= 1024 * 1024, tr("SVG 过大"));
         return figures::raster_svg(std::str::from_utf8(bytes)?, false, false, 1.);
     }
     anyhow::ensure!(
         image::guess_format(bytes).is_ok() || bytes.get(4..8) == Some(b"ftyp"),
-        "无法识别图片"
+        tr("无法识别图片")
     );
     let (pixels, _) = media::decode(bytes, false, 1, 1600)?;
     Ok(Arc::new(RenderImage::new([image::Frame::new(pixels)])))

@@ -1,5 +1,7 @@
 //! A slash on an empty line opens the block picker without mutating the
 //! document. A separate input owns marked text and its undo history.
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod catalog;
 use super::*;
 use catalog::Entry;
@@ -167,7 +169,7 @@ impl Workspace {
         let Some(anchor) = input.caret_bounds() else {
             return false;
         };
-        let input = cx.new(|cx| InputState::new(w, cx).placeholder("输入名称筛选"));
+        let input = cx.new(|cx| InputState::new(w, cx).placeholder(tr("输入名称筛选")));
         let watch = cx.observe_in(&input, w, Self::sync_slash);
         input.update(cx, |r, cx| r.focus(w, cx));
         self.tools.controls.slash = Some(Slash {
@@ -218,7 +220,7 @@ impl Workspace {
             (Corner::TopLeft, caret.bottom_left())
         };
         let rows = slash.entries.iter().enumerate().map(|(i, entry)| {
-            let name = entry.name;
+            let name = tr(entry.name);
             div()
                 .id(("slash-item", i))
                 .debug_selector(|| name.into())
@@ -276,9 +278,9 @@ impl Workspace {
                             .child(Input::new(&slash.input).small().appearance(false)),
                     )
                     .child(if slash.entries.is_empty() {
-                        "组词中…".into()
+                        tr("组词中…").into()
                     } else {
-                        format!("{} 项  ↑↓  ↵", slash.entries.len())
+                        tf!("{} 项  ↑↓  ↵", "Results: {}  ↑↓  ↵", slash.entries.len())
                     }),
             )
             .child(

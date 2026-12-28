@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 use image::AnimationDecoder;
 use std::sync::OnceLock;
@@ -181,7 +183,7 @@ impl Workspace {
             .child(
                 card(
                     "start-quick",
-                    "快速打开文件",
+                    tr("快速打开文件"),
                     gpui_component::Icon::new(IconName::File),
                 )
                 .children(keycap("quickOpen"))
@@ -194,7 +196,7 @@ impl Workspace {
                     .child(
                         card(
                             "start-search",
-                            "全局搜索",
+                            tr("全局搜索"),
                             gpui_component::Icon::new(IconName::Search),
                         )
                         .flex_1()
@@ -205,7 +207,7 @@ impl Workspace {
                     )
                     .when(self.snapshot.is_some(), |d| {
                         d.child(
-                            card("start-git", "查看 Git 改动", compare_icon())
+                            card("start-git", tr("查看 Git 改动"), compare_icon())
                                 .w(px(155.))
                                 .max_w(relative(0.43))
                                 .on_click(cx.listener(|s, _, _, cx| s.nav(Page::Changes, cx))),
@@ -214,18 +216,18 @@ impl Workspace {
             );
         let (caption, shortcuts) = if self.plain_folder {
             (
-                "打开文本文件后",
+                tr("打开文本文件后"),
                 [
-                    ("start-find", "文件内查找", "find"),
-                    ("start-go-line", "跳转行号", "goLine"),
+                    ("start-find", tr("文件内查找"), "find"),
+                    ("start-go-line", tr("跳转行号"), "goLine"),
                 ],
             )
         } else {
             (
-                "在代码符号上",
+                tr("在代码符号上"),
                 [
-                    ("start-declaration", "跳转声明", "declaration"),
-                    ("start-implementation", "跳转实现", "implementation"),
+                    ("start-declaration", tr("跳转声明"), "declaration"),
+                    ("start-implementation", tr("跳转实现"), "implementation"),
                 ],
             )
         };
@@ -346,7 +348,7 @@ impl Workspace {
                             .text_sm()
                             .truncate()
                             .text_color(muted)
-                            .child("本地文件与 Git 仓库"),
+                            .child(tr("本地文件与 Git 仓库")),
                     ),
             );
         let card =
@@ -370,7 +372,7 @@ impl Workspace {
                         .icon(IconName::FolderOpen)
                         .label(
                             self.shortcut_runtime
-                                .hint("addRepository", "打开文件夹或文件"),
+                                .hint("addRepository", tr("打开文件夹或文件")),
                         )
                         .on_click(cx.listener(|s, _, w, cx| s.choose_repository(w, cx))),
                 )
@@ -380,7 +382,7 @@ impl Workspace {
                         .text_xs()
                         .text_center()
                         .text_color(muted)
-                        .child("也可以将文件夹或文件拖到这里"),
+                        .child(tr("也可以将文件夹或文件拖到这里")),
                 )
                 .when(!recent.is_empty(), |d| {
                     d.child(
@@ -397,7 +399,7 @@ impl Workspace {
                                 div()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("最近打开"),
+                                    .child(tr("最近打开")),
                             )
                             .when(recent.len() > 5, |d| {
                                 d.child(
@@ -405,7 +407,7 @@ impl Workspace {
                                         .debug_selector(|| "start-all".into())
                                         .link()
                                         .small()
-                                        .label("查看全部")
+                                        .label(tr("查看全部"))
                                         .on_click(cx.listener(|s, _, w, cx| {
                                             s.show_overlay(Overlay::Projects, w, cx)
                                         })),
@@ -441,8 +443,9 @@ impl Workspace {
         let project = self.snapshot.as_ref();
         let detail = project
             .map(|s| {
-                format!(
+                tf!(
                     "{}   ·   {} 个文件   ·   {} 个改动",
+                    "{}   ·   Files: {}   ·   Changes: {}",
                     s.branch,
                     self.files.len(),
                     s.changes.len()
@@ -450,7 +453,11 @@ impl Workspace {
             })
             .unwrap_or_else(|| {
                 if self.plain_folder {
-                    format!("普通文件夹 · {} 个文件", self.files.len())
+                    tf!(
+                        "普通文件夹 · {} 个文件",
+                        "Folder · Files: {}",
+                        self.files.len()
+                    )
                 } else {
                     self.status.clone()
                 }
@@ -501,8 +508,8 @@ impl Workspace {
                         .debug_selector(|| "format-document".into())
                         .ghost()
                         .small()
-                        .label("格式化文档")
-                        .tooltip("格式化文档 · ⇧⌥F")
+                        .label(tr("格式化文档"))
+                        .tooltip(tr("格式化文档 · ⇧⌥F"))
                         .on_click(cx.listener(|s, _, w, cx| s.format_document(w, cx))),
                 )
             })
@@ -516,9 +523,9 @@ impl Workspace {
                     })
                     .small()
                     .tooltip(if self.reading_expanded {
-                        "还原文件视图"
+                        tr("还原文件视图")
                     } else {
-                        "展开文件视图"
+                        tr("展开文件视图")
                     })
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.reading_expanded = !s.reading_expanded;
@@ -528,13 +535,13 @@ impl Workspace {
             .child(self.media_controls(cx))
             .when_some(self.selected.as_deref().filter(|_| is_diff), |d, path| {
                 let unavailable = if self.tools.saving {
-                    Some("正在保存文件")
+                    Some(tr("正在保存文件"))
                 } else if self.load_error.is_some() {
-                    Some("差异加载失败")
+                    Some(tr("差异加载失败"))
                 } else if !self.content_loaded {
-                    Some("等待差异加载完成")
+                    Some(tr("等待差异加载完成"))
                 } else if !self.has_worktree_file(path) {
-                    Some("工作区中没有这个文件")
+                    Some(tr("工作区中没有这个文件"))
                 } else {
                     None
                 };
@@ -545,7 +552,7 @@ impl Workspace {
                         .ghost()
                         .icon(IconName::ExternalLink)
                         .disabled(unavailable.is_some())
-                        .tooltip(unavailable.unwrap_or("在工作区打开文件"))
+                        .tooltip(unavailable.unwrap_or(tr("在工作区打开文件")))
                         .on_click(cx.listener(|s, _, _, cx| s.open_comparison_source(cx))),
                 )
             })
@@ -553,13 +560,17 @@ impl Workspace {
                 d.child(
                     Button::new("unified")
                         .debug_selector(|| "diff-layout".into())
-                        .label(if self.unified { "单栏" } else { "并排" })
+                        .label(if self.unified {
+                            tr("单栏")
+                        } else {
+                            tr("并排")
+                        })
                         .ghost()
                         .selected(!self.unified)
                         .tooltip(if self.unified {
-                            "切换为并排差异"
+                            tr("切换为并排差异")
                         } else {
-                            "切换为单栏差异"
+                            tr("切换为单栏差异")
                         })
                         .small()
                         .on_click(cx.listener(|s, _, w, cx| {
@@ -583,9 +594,9 @@ impl Workspace {
                             })
                             .ghost()
                             .tooltip(if self.staged {
-                                "取消暂存整个文件"
+                                tr("取消暂存整个文件")
                             } else {
-                                "暂存整个文件"
+                                tr("暂存整个文件")
                             })
                             .small()
                             .disabled(!self.can_stage_file())
@@ -600,7 +611,7 @@ impl Workspace {
                         .ghost()
                         .small()
                         .disabled(self.busy || self.has_any_edits(cx))
-                        .tooltip("回滚整个文件的未暂存修改…")
+                        .tooltip(tr("回滚整个文件的未暂存修改…"))
                         .on_click(cx.listener(|s, _, w, cx| {
                             s.rollback_files(s.selected.clone().into_iter().collect(), w, cx)
                         })),
@@ -692,7 +703,7 @@ impl Workspace {
                                     self.selected
                                         .as_ref()
                                         .map(|p| p.display().to_string().replace('/', "  ›  "))
-                                        .unwrap_or_else(|| "选择文件以查看内容".to_owned()),
+                                        .unwrap_or_else(|| tr("选择文件以查看内容").to_owned()),
                                 ),
                         )
                         .child(self.file_controls(cx)),
@@ -743,18 +754,18 @@ impl Workspace {
                             div().text_color(cx.theme().muted_foreground).child(
                                 if matches!(self.page, Page::History | Page::Compare) {
                                     if self.comparison.loading || self.history_loading {
-                                        "正在读取差异…".to_owned()
+                                        tr("正在读取差异…").to_owned()
                                     } else if let Some(err) = &self.comparison.error {
                                         err.clone()
                                     } else if self.page == Page::Compare {
-                                        "两个版本没有文件差异".to_owned()
+                                        tr("两个版本没有文件差异").to_owned()
                                     } else if self.history.is_empty() {
-                                        "尚无提交".to_owned()
+                                        tr("尚无提交").to_owned()
                                     } else {
-                                        "这次提交没有文件变化".to_owned()
+                                        tr("这次提交没有文件变化").to_owned()
                                     }
                                 } else {
-                                    "选择左侧文件，查看代码或差异".to_owned()
+                                    tr("选择左侧文件，查看代码或差异").to_owned()
                                 },
                             ),
                         )
@@ -779,7 +790,7 @@ impl Workspace {
                                 .child(
                                     self.load_error
                                         .clone()
-                                        .unwrap_or_else(|| "正在加载文件…".into()),
+                                        .unwrap_or_else(|| tr("正在加载文件…").into()),
                                 )
                                 .into_any_element()
                         } else if let Some(pic) = &self.picture {

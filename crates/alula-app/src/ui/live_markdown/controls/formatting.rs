@@ -1,5 +1,6 @@
 //! Inline commands share the reader selection in rendered and source mode.
 use super::*;
+use alula_platform::i18n::tr;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum FormatText {
@@ -34,7 +35,7 @@ impl Workspace {
             {
                 return None;
             }
-            Some((name, key, format))
+            Some((tr(name), key, format))
         })
     }
 
@@ -169,7 +170,7 @@ fn single(text: &str, range: Range<usize>, format: FormatText) -> InlineEdit {
     match format {
         FormatText::Link => {
             let label = if body.is_empty() {
-                "链接文字"
+                tr("链接文字")
             } else {
                 body
             };
@@ -185,6 +186,7 @@ fn single(text: &str, range: Range<usize>, format: FormatText) -> InlineEdit {
         }
         FormatText::Emphasis(marker) => toggle(text, range, marker, marker),
         FormatText::Pair(left, right, placeholder) => {
+            let placeholder = tr(placeholder);
             if body.is_empty() {
                 let start = range.start + left.len();
                 (

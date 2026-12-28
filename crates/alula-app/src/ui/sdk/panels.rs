@@ -1,11 +1,12 @@
 use super::*;
+use alula_platform::i18n::tr;
 use gpui_component::Icon;
 
 impl Workspace {
     pub(in crate::ui) fn advanced_settings(&self, fields: Div, cx: &mut Context<Self>) -> Div {
         self.settings_panel(
             "languages-advanced",
-            "高级设置",
+            tr("高级设置"),
             |t| &mut t.advanced,
             self.go.advanced.then_some(fields),
             cx,
@@ -19,7 +20,7 @@ impl Workspace {
             .then(|| div().py_3().child(self.extension_settings(cx)));
         self.settings_panel(
             "custom-languages",
-            "自定义语言",
+            tr("自定义语言"),
             |t| &mut t.custom,
             fields,
             cx,

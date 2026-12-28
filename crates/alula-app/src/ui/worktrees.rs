@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod picker;
 use picker::Picker;
 
@@ -68,13 +70,13 @@ impl Workspace {
             })
         };
         let path = make(
-            "绝对路径或相对路径，如 ../review",
+            tr("绝对路径或相对路径，如 ../review"),
             &format!("../{stem}-worktree"),
             cx,
         );
-        let branch = make("输入新分支名", "", cx);
-        let existing = make("输入或选择本地分支", "", cx);
-        let base = make("分支、标签或提交号", "HEAD", cx);
+        let branch = make(tr("输入新分支名"), "", cx);
+        let existing = make(tr("输入或选择本地分支"), "", cx);
+        let base = make(tr("分支、标签或提交号"), "HEAD", cx);
         let subscriptions = [&path, &branch, &existing, &base]
             .into_iter()
             .map(|input| {
@@ -167,11 +169,11 @@ impl Workspace {
             .new_branch
             .then(|| form.base.read(cx).value().trim().to_owned());
         self.tree_error = if path.as_os_str().is_empty() {
-            Some("请输入目标路径".into())
+            Some(tr("请输入目标路径").into())
         } else if branch.is_empty() {
-            Some("请输入或选择本地分支".into())
+            Some(tr("请输入或选择本地分支").into())
         } else if base.as_deref() == Some("") {
-            Some("请输入或选择起点".into())
+            Some(tr("请输入或选择起点").into())
         } else {
             None
         };
@@ -180,7 +182,7 @@ impl Workspace {
             return;
         }
         self.run_operation(
-            "创建工作树",
+            tr("创建工作树"),
             OperationKind::Worktree(None),
             move |repo| repo.create_worktree(&path, &branch, base.as_deref()),
             cx,
@@ -193,12 +195,13 @@ impl Workspace {
         let answer = prompt::ask(
             w,
             PromptLevel::Warning,
-            "删除此工作树的目录并关闭对应项目？",
-            Some(&format!(
+            tr("删除此工作树的目录并关闭对应项目？"),
+            Some(&tf!(
                 "{}\n保留分支。若目录有改动或已锁定，将取消删除。",
+                "{}\nThe branch will be kept. Removal will stop if the folder has changes or is locked.",
                 path.display()
             )),
-            &["取消", "删除工作树"],
+            &[tr("取消"), tr("删除工作树")],
             cx,
         );
         cx.spawn_in(w, async move |weak, cx| {
@@ -210,7 +213,7 @@ impl Workspace {
                     {
                         s.tree_error = None;
                         s.run_operation(
-                            "删除工作树",
+                            tr("删除工作树"),
                             OperationKind::Worktree(Some(path.clone())),
                             move |repo| repo.remove_worktree(&path),
                             cx,
@@ -252,13 +255,13 @@ impl Workspace {
                                 }
                                 .into()
                             })
-                            .label("选择")
+                            .label(tr("选择"))
                             .icon(IconName::ChevronDown)
                             .disabled(self.busy)
                             .tooltip(if form.new_branch {
-                                "选择分支或标签"
+                                tr("选择分支或标签")
                             } else {
-                                "选择本地分支"
+                                tr("选择本地分支")
                             })
                             .on_click(cx.listener(|s, _, w, cx| s.choose_ref(w, cx))),
                     )
@@ -267,16 +270,16 @@ impl Workspace {
         let branch = field(
             "tree-branch",
             if form.new_branch {
-                "新分支名"
+                tr("新分支名")
             } else {
-                "本地分支"
+                tr("本地分支")
             },
             form.branch(),
         );
-        let path_field = field("tree-path", "目标路径", &form.path);
+        let path_field = field("tree-path", tr("目标路径"), &form.path);
         let base = form
             .new_branch
-            .then(|| field("tree-base", "起点", &form.base));
+            .then(|| field("tree-base", tr("起点"), &form.base));
         div()
             .flex()
             .flex_col()
@@ -289,8 +292,8 @@ impl Workspace {
                     .bg(cx.theme().muted)
                     .children(
                         [
-                            (true, "新建分支", "tree-new"),
-                            (false, "已有分支", "tree-existing"),
+                            (true, tr("新建分支"), "tree-new"),
+                            (false, tr("已有分支"), "tree-existing"),
                         ]
                         .map(|(new, label, id)| {
                             Button::new(id)
@@ -321,9 +324,9 @@ impl Workspace {
                         .text_color(cx.theme().muted_foreground)
                         .flex()
                         .flex_col()
-                        .child("可填绝对路径，或相对当前工作树根目录的路径")
+                        .child(tr("可填绝对路径，或相对当前工作树根目录的路径"))
                         .when(target.is_none(), |d| {
-                            d.child(div().h(px(18.)).child("例如 ../review"))
+                            d.child(div().h(px(18.)).child(tr("例如 ../review")))
                         })
                         .when_some(target, |d, target| {
                             let tip = target.display().to_string();
@@ -360,14 +363,14 @@ impl Workspace {
                         Button::new("cancel-tree")
                             .debug_selector(|| "cancel-tree".into())
                             .ghost()
-                            .label("取消")
+                            .label(tr("取消"))
                             .on_click(cx.listener(|s, _, w, cx| s.dismiss_branch_menu(w, cx))),
                     )
                     .child(
                         Button::new("create-tree")
                             .debug_selector(|| "create-tree".into())
                             .primary()
-                            .label("创建工作树")
+                            .label(tr("创建工作树"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|s, _, _, cx| s.create_tree(cx))),
                     ),
@@ -377,10 +380,10 @@ impl Workspace {
     pub(super) fn worktrees_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let picker = self.tree_form.as_ref().and_then(|f| f.picker.as_ref());
         let title = match &self.tree_form {
-            None => "工作树",
-            Some(f) if picker.is_some() && f.new_branch => "选择起点",
-            Some(_) if picker.is_some() => "选择本地分支",
-            Some(_) => "创建工作树",
+            None => tr("工作树"),
+            Some(f) if picker.is_some() && f.new_branch => tr("选择起点"),
+            Some(_) if picker.is_some() => tr("选择本地分支"),
+            Some(_) => tr("创建工作树"),
         };
         let mut card = popover_card(cx)
             .debug_selector(|| "tree-card".into())
@@ -401,7 +404,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::ArrowLeft)
-                            .tooltip("返回")
+                            .tooltip(tr("返回"))
                             .on_click(cx.listener(|s, _, w, cx| s.close_overlay(w, cx))),
                     )
                     .child(
@@ -432,7 +435,7 @@ impl Workspace {
                                 .debug_selector(|| "add-tree".into())
                                 .small()
                                 .icon(IconName::Plus)
-                                .label("新建")
+                                .label(tr("新建"))
                                 .disabled(self.busy)
                                 .on_click(cx.listener(|s, _, w, cx| s.begin_tree(w, cx))),
                         )
@@ -443,7 +446,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::Close)
-                            .tooltip("关闭")
+                            .tooltip(tr("关闭"))
                             .on_click(cx.listener(|s, _, w, cx| s.dismiss_branch_menu(w, cx))),
                     ),
             );
@@ -459,21 +462,21 @@ impl Workspace {
                     .overflow_y_scroll()
                     .when(
                         self.worktrees.is_empty() && self.tree_error.is_none(),
-                        |d| d.child("正在读取工作树…"),
+                        |d| d.child(tr("正在读取工作树…")),
                     )
                     .children(self.worktrees.iter().enumerate().map(|(i, tree)| {
                         let path = tree.path.clone();
                         let active = Some(&path) == self.root.as_ref();
                         let remove = path.clone();
                         let name = tree.branch.clone().unwrap_or_else(|| match &tree.head {
-                            Some(head) => format!("分离 HEAD · {:.10}", head),
-                            None => "无检出分支".to_owned(),
+                            Some(head) => tf!("分离 HEAD · {:.10}", "Detached HEAD · {:.10}", head),
+                            None => tr("无检出分支").to_owned(),
                         });
                         let width = if i == 0 { 480. } else { 444. };
                         let mut remaining = width;
                         let mut title = div().flex().items_center().gap(px(6.));
                         for (show, label, size) in
-                            [(i == 0, "主工作树", 62.), (active, "当前", 38.)]
+                            [(i == 0, tr("主工作树"), 62.), (active, tr("当前"), 38.)]
                         {
                             if show {
                                 remaining -= size + 6.;
@@ -535,9 +538,9 @@ impl Workspace {
                                         .icon(IconName::Delete)
                                         .disabled(active || self.busy)
                                         .tooltip(if active {
-                                            "请先切换到其他工作树"
+                                            tr("请先切换到其他工作树")
                                         } else {
-                                            "删除工作树…"
+                                            tr("删除工作树…")
                                         })
                                         .on_click(cx.listener(move |s, _, w, cx| {
                                             s.remove_tree(remove.clone(), w, cx)

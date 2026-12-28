@@ -6,6 +6,7 @@ use super::super::{
     insert::Insert,
     transform,
 };
+use alula_platform::i18n::tr;
 use std::sync::LazyLock;
 
 pub(super) struct Entry {
@@ -21,6 +22,11 @@ impl Entry {
 
     fn matches(&self, query: &str) -> bool {
         self.name.contains(query)
+            || (!query.is_empty()
+                && tr(self.name)
+                    .as_bytes()
+                    .windows(query.len())
+                    .any(|part| part.eq_ignore_ascii_case(query.as_bytes())))
             || self
                 .keys
                 .split_ascii_whitespace()
@@ -32,10 +38,9 @@ pub(super) fn matching(query: &str) -> Vec<&'static Entry> {
     let query = query.to_ascii_lowercase();
     let mut results: Vec<_> = ALL.iter().filter(|e| e.matches(&query)).collect();
     // "链接" also occurs in the names of Wiki and reference links.
-    if let Some(i) = results
-        .iter()
-        .position(|e| e.name == query || e.alias() == query)
-    {
+    if let Some(i) = results.iter().position(|e| {
+        tr(e.name).eq_ignore_ascii_case(&query) || e.name == query || e.alias() == query
+    }) {
         results[..=i].rotate_right(1);
     }
     results

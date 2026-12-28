@@ -1,3 +1,5 @@
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod actions;
 mod assistance;
 mod attribution;
@@ -480,7 +482,7 @@ impl Workspace {
         let (mut settings, error) = match settings_store.as_ref().map(|s| s.load()) {
             Some(Ok(v)) => (v, None),
             Some(Err(e)) => (Settings::default(), Some(e.to_string())),
-            None => (Settings::default(), Some("设置目录不可用".into())),
+            None => (Settings::default(), Some(tr("设置目录不可用").into())),
         };
         #[cfg(test)]
         {
@@ -496,19 +498,14 @@ impl Workspace {
         crate::shortcuts::migrate(&mut settings.shortcuts);
         let shortcut_runtime = crate::shortcuts::Runtime::new(&settings.shortcuts);
         crate::install_menus(&shortcut_runtime, cx);
-        let log_query = input("作者、内容或提交号", window, cx);
-        let branch_query = input("搜索本地分支 / 远程分支 / 标签", window, cx);
-        let search_scope = input("文件范围  *.go, !vendor/", window, cx);
-        let query = input("文件名、绝对或相对路径:行号、代码或符号…", window, cx);
-        let filter = input("按文件名或路径查找", window, cx);
-        let changes_filter = input("搜索文件路径", window, cx);
-        let review_filter = input("搜索文件路径", window, cx);
-        let composer = cx.new(|cx| {
-            InputState::new(window, cx)
-                .multi_line(true)
-                .rows(2)
-                .placeholder("概括本次提交…")
-        });
+        let log_query = input("", window, cx);
+        let branch_query = input("", window, cx);
+        let search_scope = input("", window, cx);
+        let query = input("", window, cx);
+        let filter = input("", window, cx);
+        let changes_filter = input("", window, cx);
+        let review_filter = input("", window, cx);
+        let composer = cx.new(|cx| InputState::new(window, cx).multi_line(true).rows(2));
         let form = input("", window, cx);
         let reader = Self::new_reader(window, cx);
         let reader_events = Some(Self::watch_reader(&reader, window, cx));
@@ -529,12 +526,12 @@ impl Workspace {
                 .soft_wrap(false)
         });
         let settings_git = input("Git executable (empty = automatic)", window, cx);
-        let file_find = input("文件内查找", window, cx);
-        let number_field = input("数值", window, cx);
-        let settings_query = input("搜索设置", window, cx);
-        let candidate_query = input("筛选文件或代码", window, cx);
-        let outline_query = input("筛选大纲", window, cx);
-        let shortcut_query = input("搜索动作或快捷键", window, cx);
+        let file_find = input("", window, cx);
+        let number_field = input("", window, cx);
+        let settings_query = input("", window, cx);
+        let candidate_query = input("", window, cx);
+        let outline_query = input("", window, cx);
+        let shortcut_query = input("", window, cx);
         settings_git.update(cx, |s, cx| {
             s.set_value(
                 settings
@@ -940,6 +937,7 @@ impl Workspace {
                 }
                 cx.notify();
             }));
+        this.refresh_placeholders(window, cx);
         this.apply_theme(window, cx);
         if this.settings.restore_reading {
             this.projects = this
@@ -1044,13 +1042,34 @@ impl Workspace {
             .into();
         crate::terminal_ui::configure(&self.settings, cx);
     }
+    fn refresh_placeholders(&self, w: &mut Window, cx: &mut Context<Self>) {
+        for (input, label) in [
+            (&self.log_query, tr("作者、内容或提交号")),
+            (&self.branch_query, tr("搜索本地分支 / 远程分支 / 标签")),
+            (&self.search_scope, tr("文件范围  *.go, !vendor/")),
+            (&self.query, tr("文件名、绝对或相对路径:行号、代码或符号…")),
+            (&self.filter, tr("按文件名或路径查找")),
+            (&self.changes_filter, tr("搜索文件路径")),
+            (&self.review_filter, tr("搜索文件路径")),
+            (&self.file_find, tr("文件内查找")),
+            (&self.number_field, tr("数值")),
+            (&self.settings_query, tr("搜索设置")),
+            (&self.candidate_query, tr("筛选文件或代码")),
+            (&self.outline_query, tr("筛选大纲")),
+            (&self.shortcut_query, tr("搜索动作或快捷键")),
+            (&self.composer, tr("概括本次提交…")),
+        ] {
+            input.update(cx, |i, cx| i.set_placeholder(label, w, cx));
+        }
+    }
+
     fn save_settings(&mut self) {
         self.shortcut_runtime = crate::shortcuts::Runtime::new(&self.settings.shortcuts);
         self.settings_save_error = self
             .settings_store
             .as_ref()
             .and_then(|store| store.save(&self.settings).err())
-            .map(|e| format!("无法保存设置 · {e}"));
+            .map(|e| tf!("无法保存设置 · {e}", "Can’t save settings · {e}"));
         if self.page != Page::Settings
             && let Some(error) = &self.settings_save_error
         {
@@ -1221,7 +1240,7 @@ impl Workspace {
             self.session.invalidate();
             self.selected = None;
             self.unload_document();
-            self.status = "当前范围没有改动".into()
+            self.status = tr("当前范围没有改动").into()
         }
         cx.notify()
     }
@@ -1399,11 +1418,9 @@ impl Render for Workspace {
                 s.nav(Page::Settings, cx);
                 cx.notify();
             }))
-            .on_action(
-                cx.listener(|s, _: &Fetch, _, cx| {
-                    s.operation("获取", |r| r.fetch().map(|_| ()), cx)
-                }),
-            )
+            .on_action(cx.listener(|s, _: &Fetch, _, cx| {
+                s.operation(tr("获取"), |r| r.fetch().map(|_| ()), cx)
+            }))
             .on_action(cx.listener(|s, _: &Pull, w, cx| s.start_transfer(Direction::Pull, w, cx)))
             .on_action(cx.listener(|s, _: &Push, w, cx| s.start_transfer(Direction::Push, w, cx)))
             .on_action(
@@ -1467,7 +1484,7 @@ impl Render for Workspace {
                                 && self.annotations.is_none()
                                 && !self.tools.modified
                             {
-                                "正在读取逐行作者…".into()
+                                tr("正在读取逐行作者…").into()
                             } else {
                                 self.status.clone()
                             }),
@@ -1494,7 +1511,7 @@ impl Render for Workspace {
                                             .debug_selector(|| "status-line".into())
                                             .xsmall()
                                             .ghost()
-                                            .tooltip("跳转行号")
+                                            .tooltip(tr("跳转行号"))
                                             .label(format!(
                                                 "{}:{}",
                                                 pos.line + 1,
@@ -1517,9 +1534,9 @@ impl Render for Workspace {
                                         .small()
                                         .icon(IconName::Map)
                                         .tooltip(if self.settings.hide_minimap {
-                                            "显示缩略图"
+                                            tr("显示缩略图")
                                         } else {
-                                            "隐藏缩略图"
+                                            tr("隐藏缩略图")
                                         })
                                         .on_click(
                                             cx.listener(|s, _, _, cx| {
@@ -1611,10 +1628,10 @@ impl Workspace {
         let answer = prompt::ask(
             window,
             PromptLevel::Critical,
-            "退出 Alula？",
+            tr("退出 Alula？"),
             self.has_any_edits(cx)
-                .then_some("退出将丢失未保存的文件或合并编辑。"),
-            &["取消", "退出"],
+                .then_some(tr("退出将丢失未保存的文件或合并编辑。")),
+            &[tr("取消"), tr("退出")],
             cx,
         );
         cx.spawn_in(window, async move |weak, cx| {
@@ -1649,9 +1666,9 @@ impl Workspace {
         Button::new("return-main")
             .debug_selector(|| "return-main".into())
             .label(if self.return_page == Page::Changes {
-                "←  返回改动"
+                tr("←  返回改动")
             } else {
-                "←  返回代码"
+                tr("←  返回代码")
             })
             .small()
             .ghost()

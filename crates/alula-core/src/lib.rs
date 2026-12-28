@@ -1,3 +1,5 @@
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod diff;
 mod history;
 mod sidebar;
@@ -474,8 +476,14 @@ impl Repository {
             if field.strip_prefix(b"branch ") != Some(branch.as_bytes()) {
                 continue;
             }
-            let path = path.context("未找到工作树路径")?;
-            let problem = || format!("分支已在其他工作树中检出，请检查目录 {}", path.display());
+            let path = path.context(tr("未找到工作树路径"))?;
+            let problem = || {
+                tf!(
+                    "分支已在其他工作树中检出，请检查目录 {}",
+                    "Branch checked out in another worktree. Check {}",
+                    path.display()
+                )
+            };
             let root = fs::canonicalize(&path).with_context(problem)?;
             let linked = Self::open_with_options(&root, Some(self.git.clone()), self.token.clone())
                 .with_context(problem)?;

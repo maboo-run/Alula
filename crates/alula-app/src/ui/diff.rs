@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 mod hover;
 mod scroll;
 mod selection;
@@ -26,21 +28,22 @@ impl Workspace {
 
     pub(super) fn diff_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let (before, after) = match self.page {
-            Page::Changes if self.staged => ("HEAD".to_owned(), "暂存区".to_owned()),
-            Page::Changes => ("暂存区".to_owned(), "工作树".to_owned()),
+            Page::Changes if self.staged => ("HEAD".to_owned(), tr("暂存区").to_owned()),
+            Page::Changes => (tr("暂存区").to_owned(), tr("工作树").to_owned()),
             Page::History => (
                 self.history
                     .iter()
                     .find(|c| Some(&c.id) == self.selected_commit.as_ref())
                     .and_then(|c| c.parents.first())
-                    .map(|id| format!("父提交  {id:.8}"))
-                    .unwrap_or_else(|| "初始提交前 · 空树".into()),
-                format!(
+                    .map(|id| tf!("父提交  {id:.8}", "Parent  {id:.8}"))
+                    .unwrap_or_else(|| tr("初始提交前 · 空树").into()),
+                tf!(
                     "提交  {:.8}",
+                    "Commit  {:.8}",
                     self.selected_commit.as_deref().unwrap_or_default()
                 ),
             ),
-            Page::Stashes => ("存储前".into(), "Stash 快照".into()),
+            Page::Stashes => (tr("存储前").into(), tr("Stash 快照").into()),
             Page::Compare => match &self.active_compare {
                 Some(DiffTarget::Between { old, new }) => {
                     let current = self
@@ -54,9 +57,9 @@ impl Workspace {
                         format!("{right}  ·  {new:.8}"),
                     )
                 }
-                _ => ("修改前".into(), "修改后".into()),
+                _ => (tr("修改前").into(), tr("修改后").into()),
             },
-            _ => ("修改前".into(), "修改后".into()),
+            _ => (tr("修改前").into(), tr("修改后").into()),
         };
         let rows = self.rows.clone();
         let count = self.display.row_count();
@@ -90,7 +93,11 @@ impl Workspace {
                             .into_iter()
                             .map(|(left, label)| {
                                 let who = &self.comparison.authors[usize::from(!left)];
-                                let side = if left { "变更前" } else { "变更后" };
+                                let side = if left {
+                                    tr("变更前")
+                                } else {
+                                    tr("变更后")
+                                };
                                 let title = format!("{side}  ·  {label}");
                                 let label = format!("{title}  ·  {who}");
                                 div()
@@ -128,7 +135,10 @@ impl Workspace {
                                                 "snapshot-new".into()
                                             }
                                         })
-                                        .tooltip(format!("只读查看「{label}」全文"))
+                                        .tooltip(tf!(
+                                            "只读查看「{label}」全文",
+                                            "View “{label}” in read-only mode"
+                                        ))
                                         .on_click(
                                             cx.listener(move |s, _, w, cx| {
                                                 s.preview_diff(Some(left), w, cx)
@@ -366,7 +376,7 @@ impl Display {
                     let view = cx.weak_entity();
                     return cell
                         .context_menu(move |m, _, _| {
-                            source_tools::copy_item(m, "复制此行代码", text.clone(), &view)
+                            source_tools::copy_item(m, tr("复制此行代码"), text.clone(), &view)
                         })
                         .into_any_element();
                 }
@@ -733,14 +743,14 @@ impl Workspace {
                         .small()
                         .ghost()
                         .icon(IconName::ArrowLeft)
-                        .label("返回对比")
+                        .label(tr("返回对比"))
                         .tooltip("Esc")
                         .on_click(cx.listener(|s, _, w, cx| s.preview_diff(None, w, cx))),
                 )
                 .child(div().flex_1().text_color(muted).child(if left {
-                    "修改前 · 只读快照"
+                    tr("修改前 · 只读快照")
                 } else {
-                    "修改后 · 只读快照"
+                    tr("修改后 · 只读快照")
                 }))
                 .child(self.wrap_button(cx))
                 .child(
@@ -749,9 +759,9 @@ impl Workspace {
                         .small()
                         .ghost()
                         .label(if left {
-                            "查看修改后"
+                            tr("查看修改后")
                         } else {
-                            "查看修改前"
+                            tr("查看修改前")
                         })
                         .on_click(
                             cx.listener(move |s, _, w, cx| s.preview_diff(Some(!left), w, cx)),
@@ -780,7 +790,7 @@ impl Workspace {
                 .small()
                 .ghost()
                 .icon(IconName::ChevronUp)
-                .tooltip("上一处改动 · ⇧ F7")
+                .tooltip(tr("上一处改动 · ⇧ F7"))
                 .disabled(count == 0)
                 .on_click(cx.listener(|s, _, _, cx| s.jump_change(false, cx))),
         )
@@ -788,7 +798,7 @@ impl Workspace {
             div()
                 .debug_selector(|| format!("diff-counter-{}-{count}", self.change_index + 1))
                 .child(if count == 0 {
-                    "无可见差异".to_owned()
+                    tr("无可见差异").to_owned()
                 } else {
                     format!("{}/{}", self.change_index + 1, count)
                 }),
@@ -798,26 +808,26 @@ impl Workspace {
                 .small()
                 .ghost()
                 .icon(IconName::ChevronDown)
-                .tooltip("下一处改动 · F7")
+                .tooltip(tr("下一处改动 · F7"))
                 .disabled(count == 0)
                 .on_click(cx.listener(|s, _, _, cx| s.jump_change(true, cx))),
         )
         .when(writable && count > 0, |d| {
             let disabled = !self.writable_hunks() || self.has_any_edits(cx);
             let scope = if selected == 0 {
-                "当前块".to_owned()
+                tr("当前块").to_owned()
             } else {
-                format!("所选 {selected} 块")
+                tf!("所选 {selected} 块", "selection ({selected})")
             };
             let action = if self.staged {
-                "取消暂存"
+                tr("取消暂存")
             } else {
-                "暂存"
+                tr("暂存")
             };
             let suffix = if selected == 0 {
-                "块".to_owned()
+                tr("块").to_owned()
             } else {
-                format!(" {selected} 块")
+                tf!(" {selected} 块", " Selection ({selected})")
             };
             d.child(
                 Button::new("stage-hunk")
@@ -825,7 +835,7 @@ impl Workspace {
                     .xsmall()
                     .ghost()
                     .label(format!("{action}{suffix}"))
-                    .tooltip(format!("{action}{scope}"))
+                    .tooltip(tf!("{action}{scope}", "{action} {scope}"))
                     .disabled(disabled)
                     .on_click(cx.listener(|s, _, w, cx| s.apply_selection(false, w, cx))),
             )
@@ -835,8 +845,11 @@ impl Workspace {
                         .debug_selector(|| "rollback-hunk".into())
                         .xsmall()
                         .ghost()
-                        .label(format!("回滚{suffix}…"))
-                        .tooltip(format!("回滚{scope}，保留暂存区"))
+                        .label(tf!("回滚{suffix}…", "Discard{suffix}…"))
+                        .tooltip(tf!(
+                            "回滚{scope}，保留暂存区",
+                            "Discard {scope} and keep staged changes"
+                        ))
                         .disabled(disabled)
                         .on_click(cx.listener(|s, _, w, cx| s.apply_selection(true, w, cx))),
                 )
@@ -847,9 +860,9 @@ impl Workspace {
             Button::new("whitespace")
                 .small()
                 .ghost()
-                .label("忽略空白")
+                .label(tr("忽略空白"))
                 .selected(self.settings.ignore_whitespace)
-                .tooltip("只读过滤，仅隐藏空白变化")
+                .tooltip(tr("只读过滤，仅隐藏空白变化"))
                 .on_click(
                     cx.listener(|s, _, _, cx| s.set_whitespace(!s.settings.ignore_whitespace, cx)),
                 ),
@@ -857,9 +870,9 @@ impl Workspace {
         .child(self.wrap_button(cx))
         .child(div().flex_1().min_w_0().truncate().text_color(muted).child(
             if self.settings.ignore_whitespace {
-                "只读".into()
+                tr("只读").into()
             } else if selected > 0 {
-                format!("已选 {selected} 处改动")
+                tf!("已选 {selected} 处改动", "Selected changes: {selected}")
             } else {
                 String::new()
             },
@@ -875,7 +888,11 @@ impl Workspace {
                     .debug_selector(move || id.into())
                     .small()
                     .ghost()
-                    .label(if staged { "已暂存" } else { "未暂存" })
+                    .label(if staged {
+                        tr("已暂存")
+                    } else {
+                        tr("未暂存")
+                    })
                     .selected(staged == self.staged)
                     .disabled(self.busy)
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -912,28 +929,32 @@ impl Workspace {
             .small()
             .ghost()
             .icon(IconName::Ellipsis)
-            .tooltip("按改动操作")
+            .tooltip(tr("按改动操作"))
             .disabled(!self.writable_hunks())
             .dropdown_menu_with_anchor(gpui::Corner::TopRight, move |mut menu, _, _| {
                 let range = if selected == 0 {
-                    "此处改动".to_owned()
+                    tr("此处改动").to_owned()
                 } else {
-                    format!("所选 {selected} 处改动")
+                    tf!("所选 {selected} 处改动", "selection ({selected})")
                 };
-                let verb = if staged { "取消暂存" } else { "暂存" };
+                let verb = if staged {
+                    tr("取消暂存")
+                } else {
+                    tr("暂存")
+                };
                 for (action, label) in [
-                    (Action::Toggle, "选择此处改动".to_owned()),
+                    (Action::Toggle, tr("选择此处改动").to_owned()),
                     (
                         Action::All,
                         if selected == count {
-                            "清空选择"
+                            tr("清空选择")
                         } else {
-                            "选择全部改动"
+                            tr("选择全部改动")
                         }
                         .to_owned(),
                     ),
-                    (Action::Stage, format!("{verb}{range}")),
-                    (Action::Discard, format!("回滚{range}…")),
+                    (Action::Stage, tf!("{verb}{range}", "{verb} {range}")),
+                    (Action::Discard, tf!("回滚{range}…", "Discard {range}…")),
                 ] {
                     if matches!(action, Action::Discard) && !rollback {
                         continue;
@@ -990,9 +1011,9 @@ impl Workspace {
         let patch = self.raw_patch.clone();
         if !rollback {
             let (label, action) = if self.staged {
-                ("取消暂存改动", HunkAction::Unstage)
+                (tr("取消暂存改动"), HunkAction::Unstage)
             } else {
-                ("暂存改动", HunkAction::Stage)
+                (tr("暂存改动"), HunkAction::Stage)
             };
             self.operation(
                 label,
@@ -1006,29 +1027,39 @@ impl Workspace {
             .take(8)
             .map(|&i| {
                 let span = &self.review.ranges[i].new;
-                format!(
+                tf!(
                     "第 {} 处 · L{}–{}",
+                    "Change {} · L{}–{}",
                     i + 1,
                     span.start,
                     span.end.saturating_sub(1).max(span.start)
                 )
             })
             .collect::<Vec<_>>()
-            .join("，");
+            .join(if alula_platform::i18n::english() {
+                ", "
+            } else {
+                "，"
+            });
         if ids.len() > 8 {
             ranges.push('…');
         }
-        let detail = format!(
+        let detail = tf!(
             "{}\n{ranges}（含上下文）\n其余改动和暂存区将保留。此操作无法撤销。",
+            "{}\n{ranges} (with context)\nOther changes and the index will be preserved. This cannot be undone.",
             path.display()
         );
         let key = self.session.key();
         let answer = prompt::ask(
             w,
             PromptLevel::Critical,
-            &format!("回滚选中的 {} 处改动？", ids.len()),
+            &tf!(
+                "回滚选中的 {} 处改动？",
+                "Discard selected changes ({})?",
+                ids.len()
+            ),
             Some(&detail),
-            &["取消", "回滚所选改动"],
+            &[tr("取消"), tr("回滚所选改动")],
             cx,
         );
         cx.spawn_in(w, async move |weak, cx| {
@@ -1036,7 +1067,7 @@ impl Workspace {
                 let _ = weak.update(cx, |s, cx| {
                     if s.session.accepts(&key) && s.writable_hunks() && !s.staged {
                         s.operation(
-                            "回滚所选改动",
+                            tr("回滚所选改动"),
                             move |r| {
                                 r.apply_hunks_checked(&path, &ids, HunkAction::Rollback, &patch)
                             },
@@ -1177,14 +1208,14 @@ impl Authors {
                 ),
                 None => ("—".into(), None),
             },
-            Err(_) => ("不可用".into(), None),
+            Err(_) => (tr("不可用").into(), None),
         }
     }
     pub fn status(&self) -> String {
         let errors = self
             .0
             .iter()
-            .zip(["变更前", "变更后"])
+            .zip([tr("变更前"), tr("变更后")])
             .filter_map(|(lines, side)| lines.as_ref().err().map(|e| format!("{side} · {e}")))
             .collect::<Vec<_>>();
         errors.join("  ")
@@ -1215,8 +1246,8 @@ impl Workspace {
         }
         match self.diff_record(left, number) {
             Some(line) if !line.uncommitted => self.jump_to_commit(line, w, cx),
-            Some(_) => self.status = "该行尚未提交".into(),
-            None => self.status = "无法读取该行的提交记录".into(),
+            Some(_) => self.status = tr("该行尚未提交").into(),
+            None => self.status = tr("无法读取该行的提交记录").into(),
         }
         cx.notify();
     }
@@ -1280,17 +1311,17 @@ impl Workspace {
         menu = menu
             .item(
                 PopupMenuItem::new(if self.display.show_authors() {
-                    "关闭作者"
+                    tr("关闭作者")
                 } else {
-                    "显示逐行作者"
+                    tr("显示逐行作者")
                 })
                 .on_click(cx.listener(|s, _, w, cx| s.load_blame(w, cx))),
             )
             .item(
                 PopupMenuItem::new(if left {
-                    "查看变更前文件"
+                    tr("查看变更前文件")
                 } else {
-                    "查看变更后文件"
+                    tr("查看变更后文件")
                 })
                 .on_click(cx.listener(move |s, _, w, cx| {
                     s.preview_diff(Some(left), w, cx);
@@ -1303,7 +1334,7 @@ impl Workspace {
                 })),
             )
             .item(
-                PopupMenuItem::new("跳转到工作区文件（双击）")
+                PopupMenuItem::new(tr("跳转到工作区文件（双击）"))
                     .disabled(!self.has_worktree_file(&path))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.open_diff_line(path.clone(), left, number, cx);
@@ -1313,27 +1344,35 @@ impl Workspace {
             let hint = self.shortcut_runtime.hint("copy", "");
             menu = menu.item(source_tools::copy_command(
                 &cx.weak_entity(),
-                source_tools::command("menu-copy", "复制选中代码", hint.trim().to_owned()),
+                source_tools::command("menu-copy", tr("复制选中代码"), hint.trim().to_owned()),
                 text,
-                "已复制选中代码",
+                tr("已复制选中代码"),
             ));
         }
         if let Some(text) = self.line_text(left, number) {
-            menu =
-                source_tools::copy_item(menu, "复制此行代码", text.to_owned(), &cx.weak_entity());
+            menu = source_tools::copy_item(
+                menu,
+                tr("复制此行代码"),
+                text.to_owned(),
+                &cx.weak_entity(),
+            );
         }
         menu = menu.item(
             PopupMenuItem::new(if uncommitted {
-                "该行尚未提交"
+                tr("该行尚未提交")
             } else {
-                "跳转到提交历史"
+                tr("跳转到提交历史")
             })
             .disabled(uncommitted)
             .on_click(cx.listener(move |s, _, w, cx| s.line_history(left, number, w, cx))),
         );
         if let Some(line) = record.filter(|r| !r.uncommitted) {
-            menu =
-                source_tools::copy_item(menu.separator(), "复制提交号", line.id, &cx.weak_entity());
+            menu = source_tools::copy_item(
+                menu.separator(),
+                tr("复制提交号"),
+                line.id,
+                &cx.weak_entity(),
+            );
         }
         if let Some(offset) = byte.and_then(|byte| self.diff_offset(left, number, byte)) {
             menu = self.review_symbol_items(

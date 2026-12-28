@@ -1,5 +1,7 @@
 use super::*;
 use alula_platform::Bookmark;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::menu::PopupMenu;
 use std::ops::Range;
 
@@ -160,9 +162,9 @@ pub(super) fn file_menu(
 ) -> PopupMenu {
     let full = root.join(path);
     let title = if cfg!(target_os = "macos") {
-        "在访达中显示"
+        tr("在访达中显示")
     } else {
-        "在文件管理器中显示"
+        tr("在文件管理器中显示")
     };
     path_menu(menu, root, path, style, &view).item(command("menu-reveal-file", title, "").on_click(
         move |_, _, cx| {
@@ -183,33 +185,33 @@ fn path_menu(
     if !path.is_absolute() {
         menu = menu.item(copy_command(
             view,
-            command("menu-copy-relative", "复制相对路径", ""),
+            command("menu-copy-relative", tr("复制相对路径"), ""),
             copied_path(path, style.relative),
-            "已复制相对路径",
+            tr("已复制相对路径"),
         ));
     }
     let full = root.join(path);
     if let Some(name) = path.file_name() {
         menu = menu.item(copy_command(
             view,
-            command("menu-copy-name", "复制名称", ""),
+            command("menu-copy-name", tr("复制名称"), ""),
             name.to_string_lossy().into_owned(),
-            "已复制名称",
+            tr("已复制名称"),
         ));
     }
     if let Some(dir) = full.parent() {
         menu = menu.item(copy_command(
             view,
-            command("menu-copy-dir", "复制所在目录", ""),
+            command("menu-copy-dir", tr("复制所在目录"), ""),
             copied_path(dir, style.absolute),
-            "已复制所在目录",
+            tr("已复制所在目录"),
         ));
     }
     menu.item(copy_command(
         view,
-        command("menu-copy-path", "复制路径", "绝对路径"),
+        command("menu-copy-path", tr("复制路径"), tr("绝对路径")),
         copied_path(&full, style.absolute),
-        "已复制路径",
+        tr("已复制路径"),
     ))
 }
 
@@ -237,7 +239,7 @@ pub(super) fn copy_item(
         view,
         PopupMenuItem::new(title),
         value,
-        format!("已{title}"),
+        tf!("已{title}", "{title} complete"),
     ))
 }
 
@@ -287,7 +289,7 @@ impl Workspace {
                 p.display(),
                 suffix(&rows)
             )));
-            self.toast("已复制位置", cx);
+            self.toast(tr("已复制位置"), cx);
         }
     }
     // Mount one popup above the whole workbench. A popup inside a clipped
@@ -384,15 +386,15 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> PopupMenuItem {
         if record.uncommitted {
-            return command("menu-uncommitted", "该行尚未提交", "").disabled(true);
+            return command("menu-uncommitted", tr("该行尚未提交"), "").disabled(true);
         }
         if self.unsaved_edits(cx) {
-            return command("menu-unsaved", "请先保存修改再跳转到提交历史", "").disabled(true);
+            return command("menu-unsaved", tr("请先保存修改再跳转到提交历史"), "").disabled(true);
         }
         let key = self.session.key();
         command(
             "menu-blame-commit",
-            "跳转到提交历史",
+            tr("跳转到提交历史"),
             format!("{:.8}", record.id),
         )
         .on_click(cx.listener(move |s, _, w, cx| {
@@ -471,19 +473,19 @@ impl Workspace {
             for (id, title, action, intent) in [
                 (
                     "menu-declaration",
-                    "跳转到声明",
+                    tr("跳转到声明"),
                     "declaration",
                     navigation::Intent::Declaration,
                 ),
                 (
                     "menu-implementation",
-                    "跳转到实现",
+                    tr("跳转到实现"),
                     "implementation",
                     navigation::Intent::Implementations,
                 ),
                 (
                     "menu-references",
-                    "查找引用",
+                    tr("查找引用"),
                     "references",
                     navigation::Intent::References,
                 ),
@@ -501,13 +503,13 @@ impl Workspace {
             }
             if lang == alula_code::LanguageId::Go {
                 menu = menu.item(item(
-                    command("menu-interface", "查找接口", "").disabled(!enabled),
+                    command("menu-interface", tr("查找接口"), "").disabled(!enabled),
                     |s, at, w, cx| s.navigate_at(at, navigation::Intent::Interfaces, w, cx),
                 ));
             }
             for (id, title, action, back) in [
-                ("menu-back", "后退", "back", true),
-                ("menu-forward", "前进", "forward", false),
+                ("menu-back", tr("后退"), "back", true),
+                ("menu-forward", tr("前进"), "forward", false),
             ] {
                 let key = key.clone();
                 menu = menu.item(
@@ -526,14 +528,14 @@ impl Workspace {
             let saved = self.bookmark_at(at.row).is_some();
             if !self.tools.modified {
                 let toggle = if saved {
-                    "移除书签"
+                    tr("移除书签")
                 } else {
-                    "添加书签"
+                    tr("添加书签")
                 };
                 let note = if saved {
-                    "编辑书签备注…"
+                    tr("编辑书签备注…")
                 } else {
-                    "添加书签并备注…"
+                    tr("添加书签并备注…")
                 };
                 menu = menu
                     .item(item(
@@ -549,11 +551,11 @@ impl Workspace {
             }
             if !self.plain_folder {
                 let blame = if self.tools.blame_enabled {
-                    "关闭逐行作者"
+                    tr("关闭逐行作者")
                 } else if self.tools.modified {
-                    "保存或撤销后显示逐行作者"
+                    tr("保存或撤销后显示逐行作者")
                 } else {
-                    "显示逐行作者"
+                    tr("显示逐行作者")
                 };
                 menu = menu.item(item(
                     command("menu-blame", blame, hint("blame")),
@@ -564,7 +566,7 @@ impl Workspace {
         let editable = self.can_edit_source() && !self.busy && !self.tools.saving;
         if editable && self.source_changes.diff.block_at(at.row).is_some() {
             menu = menu.item(item(
-                command("menu-source-change", "查看此处改动", ""),
+                command("menu-source-change", tr("查看此处改动"), ""),
                 |s, at, w, cx| {
                     s.tools.menu = None;
                     s.reader.update(cx, |r, cx| r.focus(w, cx));
@@ -594,13 +596,13 @@ impl Workspace {
             menu = menu.separator();
         }
         if editable && self.tools.editing && selected {
-            menu = menu.item(edit(command("menu-cut", "剪切", hint("cut")), "cut"));
+            menu = menu.item(edit(command("menu-cut", tr("剪切"), hint("cut")), "cut"));
         }
         let (title, fragment, key_hint) = if selected {
-            ("复制", text[selection].to_owned(), hint("copy"))
+            (tr("复制"), text[selection].to_owned(), hint("copy"))
         } else {
             (
-                "复制当前行",
+                tr("复制当前行"),
                 text.split('\n')
                     .nth(at.row)
                     .unwrap_or_default()
@@ -614,14 +616,17 @@ impl Workspace {
             &view,
             command("menu-copy", title, key_hint),
             fragment,
-            "已复制代码",
+            tr("已复制代码"),
         ));
         if editable {
             if self.tools.editing {
-                menu = menu.item(edit(command("menu-paste", "粘贴", hint("paste")), "paste"));
+                menu = menu.item(edit(
+                    command("menu-paste", tr("粘贴"), hint("paste")),
+                    "paste",
+                ));
             } else {
                 menu = menu.item(item(
-                    command("menu-unlock", "解锁编辑", hint("toggleEdit")),
+                    command("menu-unlock", tr("解锁编辑"), hint("toggleEdit")),
                     |s, _, w, cx| s.toggle_lock(w, cx),
                 ));
             }
@@ -631,15 +636,15 @@ impl Workspace {
         let location = format!("{}{}", path.display(), suffix(&rows));
         menu.item(copy_command(
             &view,
-            command("menu-location", "复制位置", hint("copyLocation")),
+            command("menu-location", tr("复制位置"), hint("copyLocation")),
             location,
-            "已复制位置",
+            tr("已复制位置"),
         ))
         .item(copy_command(
             &view,
-            command("menu-numbered", "复制代码（带行号）", ""),
+            command("menu-numbered", tr("复制代码（带行号）"), ""),
             numbered(&text, rows),
-            "已复制带行号的代码",
+            tr("已复制带行号的代码"),
         ))
     }
 
@@ -660,15 +665,18 @@ impl Workspace {
             }))
         };
         let history = if selected {
-            "查看所选行历史"
+            tr("查看所选行历史")
         } else {
-            "查看当前行历史"
+            tr("查看当前行历史")
         };
         menu.item(run(
             command("menu-history-lines", history, location),
             Some(rows.clone()),
         ))
-        .item(run(command("menu-history-file", "查看文件历史", ""), None))
+        .item(run(
+            command("menu-history-file", tr("查看文件历史"), ""),
+            None,
+        ))
     }
 
     pub(super) fn can_edit_source(&self) -> bool {
@@ -696,9 +704,9 @@ impl Workspace {
             let answer = prompt::ask(
                 w,
                 PromptLevel::Critical,
-                "将文件锁定为只读？",
-                Some("有尚未保存的修改。"),
-                &["取消", "保存并锁定", "放弃修改"],
+                tr("将文件锁定为只读？"),
+                Some(tr("有尚未保存的修改。")),
+                &[tr("取消"), tr("保存并锁定"), tr("放弃修改")],
                 cx,
             );
             cx.spawn_in(w, async move |weak, cx| {
@@ -804,19 +812,25 @@ impl Workspace {
             && path != target
         {
             let name = Self::draft_name(path);
-            self.toast(format!("「{name}」已保留为草稿，尚未保存到磁盘"), cx);
+            self.toast(
+                tf!(
+                    "「{name}」已保留为草稿，尚未保存到磁盘",
+                    "“{name}” kept as a draft. Changes haven’t been saved to disk"
+                ),
+                cx,
+            );
         }
         true
     }
 
     pub(super) fn park_source(&mut self, cx: &mut Context<Self>) -> bool {
         if self.tools.saving {
-            self.warn_switch("切换文件", cx);
+            self.warn_switch(tr("切换文件"), cx);
             return false;
         }
         if self.tools.modified {
             let Some(path) = self.selected.clone() else {
-                self.warn_switch("切换文件", cx);
+                self.warn_switch(tr("切换文件"), cx);
                 return false;
             };
             self.reading.tabs.open(&path, TabOpen::Keep);
@@ -825,7 +839,7 @@ impl Workspace {
             self.tools.editing = false;
         }
         if self.unsaved_edits(cx) {
-            self.warn_switch("切换文件", cx);
+            self.warn_switch(tr("切换文件"), cx);
             return false;
         }
         true
@@ -864,7 +878,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.busy || self.page != Page::Code {
-            self.status = "当前操作尚未完成，请稍后再试".into();
+            self.status = tr("当前操作尚未完成，请稍后再试").into();
             cx.notify();
             return;
         }
@@ -885,7 +899,11 @@ impl Workspace {
                     .iter()
                     .any(|c| c.path == path && c.conflicted())
             }) {
-                self.status = format!("{} 存在合并冲突，编辑内容已保留", path.display());
+                self.status = tf!(
+                    "{} 存在合并冲突，编辑内容已保留",
+                    "{} has merge conflicts. Your edits are preserved",
+                    path.display()
+                );
                 cx.notify();
                 return;
             }
@@ -987,9 +1005,9 @@ impl Workspace {
                     }
                     let message = if let Some(notice) = notice {
                         let reason = if notice.is_ok() {
-                            "磁盘文件已更改"
+                            tr("磁盘文件已更改")
                         } else {
-                            "无法读取磁盘版本"
+                            tr("无法读取磁盘版本")
                         };
                         if s.selected.as_ref() == Some(&path) {
                             s.show_disk_notice(notice, cx);
@@ -1007,7 +1025,11 @@ impl Workspace {
                         });
                         reason
                     };
-                    s.status = format!("保存失败 · {} · {message}", path.display());
+                    s.status = tf!(
+                        "保存失败 · {} · {message}",
+                        "Save failed · {} · {message}",
+                        path.display()
+                    );
                 } else if let Some(paths) = close
                     && s.page == Page::Code
                     && !paths.iter().any(|p| s.source_dirty(p))
@@ -1028,10 +1050,10 @@ impl Workspace {
         let mut tip = self.shortcut_runtime.hint(
             "toggleEdit",
             match (self.rendered.is_some(), editing) {
-                (true, true) => "锁定为只读",
-                (true, false) => "在文档中实时编辑 Markdown",
-                (false, true) => "可编辑 · 锁定为只读",
-                (false, false) => "只读 · 解锁当前文件",
+                (true, true) => tr("锁定为只读"),
+                (true, false) => tr("在文档中实时编辑 Markdown"),
+                (false, true) => tr("可编辑 · 锁定为只读"),
+                (false, false) => tr("只读 · 解锁当前文件"),
             },
         );
         if editing && self.selected.as_deref().is_some_and(media::markdown) {
@@ -1041,7 +1063,11 @@ impl Workspace {
         if self.rendered.is_some() {
             return content::state_button("source-lock", editing, cx)
                 .small()
-                .label(if editing { "编辑中" } else { "编辑" })
+                .label(if editing {
+                    tr("编辑中")
+                } else {
+                    tr("编辑")
+                })
                 .tooltip(tip)
                 .on_click(cx.listener(|s, _, w, cx| s.toggle_lock(w, cx)))
                 .into_any_element();

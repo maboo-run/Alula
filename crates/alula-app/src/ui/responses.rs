@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 impl Workspace {
     fn refresh_branch_views(&mut self, cx: &mut Context<Self>) {
@@ -88,13 +90,17 @@ impl Workspace {
         self.status = if self.page == Page::Code {
             String::new()
         } else if file.deleted {
-            format!("已删除 · −{} 行", file.old_text.lines().count())
+            tf!(
+                "已删除 · −{} 行",
+                "Deleted · Lines: −{}",
+                file.old_text.lines().count()
+            )
         } else {
-            format!("{} 行", file.text.lines().count())
+            tf!("{} 行", "Lines: {}", file.text.lines().count())
         };
         if let (Some(source), Some(path)) = (file.source, self.selected.clone()) {
             if source.git_path().is_none() {
-                self.status = "只读依赖".into()
+                self.status = tr("只读依赖").into()
             }
             self.reading.sources.insert(path.clone(), source);
             self.reading.tabs.open(&path, self.reading.tab_mode);
@@ -375,7 +381,7 @@ impl Workspace {
                         Ok(None) => self.confirm_switch(name, window, cx),
                         Err(e) => {
                             self.close_overlay(window, cx);
-                            self.status = format!("无法打开工作树 · {e}");
+                            self.status = tf!("无法打开工作树 · {e}", "Can’t open worktree · {e}");
                         }
                     }
                 }
@@ -417,13 +423,18 @@ impl Workspace {
                                 || (self.plain_folder && self.snapshot.is_some())
                             {
                                 self.status = match &snapshot {
-                                    Some(s) => format!(
+                                    Some(s) => tf!(
                                         "{} · {} 个文件 · {} 个修改",
+                                        "{} · Files: {} · Changes: {}",
                                         s.branch,
                                         files.len(),
                                         s.changes.len()
                                     ),
-                                    None => format!("普通文件夹 · {} 个文件", files.len()),
+                                    None => tf!(
+                                        "普通文件夹 · {} 个文件",
+                                        "Folder · Files: {}",
+                                        files.len()
+                                    ),
                                 };
                             }
                             if let Some(snapshot) = snapshot {
@@ -685,7 +696,8 @@ impl Workspace {
                             self.timeline.extend(commits.iter().take(80));
                             self.history_more = commits.len() > 80;
                             self.history.extend(commits.into_iter().take(80));
-                            self.status = format!("已加载 {} 条提交", self.history.len());
+                            self.status =
+                                tf!("已加载 {} 条提交", "Commits loaded: {}", self.history.len());
                             if !append && self.page == Page::History {
                                 self.selected_commit = self
                                     .drawers
@@ -719,12 +731,15 @@ impl Workspace {
                             {
                                 // Discard a local snapshot that may still contain the old tip.
                                 self.stop_automatic_refresh();
-                                self.push_git_log("已更新上游提交数".into());
+                                self.push_git_log(tr("已更新上游提交数").into());
                                 self.refresh_branch_views(cx);
                             }
                         }
                         Ok(None) => {}
-                        Err(error) => self.push_git_log(format!("定时检查远端失败 · {error}")),
+                        Err(error) => self.push_git_log(tf!(
+                            "定时检查远端失败 · {error}",
+                            "Scheduled remote check failed · {error}"
+                        )),
                     }
                 }
                 Response::Operation(g, label, kind, result) if g == self.repo_generation => {
@@ -747,8 +762,8 @@ impl Workspace {
                         self.editing_conflict = false;
                     }
                     let msg = match result {
-                        Ok(()) => format!("✓ {label}完成"),
-                        Err(e) => format!("{label}失败 · {e}"),
+                        Ok(()) => tf!("✓ {label}完成", "✓ {label} complete"),
+                        Err(e) => tf!("{label}失败 · {e}", "{label} failed · {e}"),
                     };
                     match kind {
                         OperationKind::Worktree(removed) => {
@@ -787,7 +802,7 @@ impl Workspace {
                         _ => {}
                     }
                     if succeeded {
-                        self.toast(format!("{label}完成"), cx);
+                        self.toast(tf!("{label}完成", "{label} complete"), cx);
                     }
                     self.record_git_result(msg, succeeded);
                     self.refresh_selected = !self.unsaved_edits(cx);
@@ -815,7 +830,8 @@ impl Workspace {
                         }
                         Err(e) => {
                             self.display.pending_history = None;
-                            self.status = format!("无法显示逐行作者 · {e}");
+                            self.status =
+                                tf!("无法显示逐行作者 · {e}", "Can’t show Git blame · {e}");
                         }
                     }
                 }
@@ -847,7 +863,8 @@ impl Workspace {
                         }
                         Err(e) => {
                             self.set_blame_enabled(false);
-                            self.status = format!("无法显示逐行作者 · {e}");
+                            self.status =
+                                tf!("无法显示逐行作者 · {e}", "Can’t show Git blame · {e}");
                         }
                     }
                 }
@@ -869,7 +886,10 @@ impl Workspace {
                     }
                     if self.overlay != Overlay::Search && (!automatic || result.is_err()) {
                         self.status = match result {
-                            Ok(count) => format!("符号索引已就绪 · 更新 {count} 个文件"),
+                            Ok(count) => tf!(
+                                "符号索引已就绪 · 更新 {count} 个文件",
+                                "Symbol index ready · Files updated: {count}"
+                            ),
                             Err(e) => e.to_string(),
                         };
                     }
@@ -922,7 +942,7 @@ impl Workspace {
                             } else {
                                 self.selected = None;
                                 self.unload_document();
-                                self.status = "没有变更文件".into();
+                                self.status = tr("没有变更文件").into();
                             }
                         }
                         Err(e) => {
@@ -956,7 +976,10 @@ impl Workspace {
                 }
                 Response::Conflict(key, result) if self.session.accepts(&key) => match result {
                     Ok(v) => self.start_merge(v, window, cx),
-                    Err(e) => self.record_git_result(format!("读取冲突失败 · {e}"), false),
+                    Err(e) => self.record_git_result(
+                        tf!("读取冲突失败 · {e}", "Failed to load conflicts · {e}"),
+                        false,
+                    ),
                 },
                 _ => {}
             }

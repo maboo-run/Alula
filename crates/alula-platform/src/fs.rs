@@ -1,6 +1,7 @@
 //! Operations on a single entry below a caller-selected directory.
 //! Validate the relative path before opening any of its components.
 
+use crate::i18n::tr;
 use std::{
     ffi::OsStr,
     fs::File,
@@ -21,7 +22,10 @@ mod windows;
 use windows::Directory;
 
 fn invalid_path() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, "请选择目录内的有效相对路径")
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        tr("请选择目录内的有效相对路径"),
+    )
 }
 
 // Keep Win32 device names and alternate streams out of both regular and
@@ -211,7 +215,7 @@ pub fn rename_file(root: &Path, old: &Path, new: &Path) -> Result<()> {
     if parent != other {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "只能在原目录内重命名",
+            tr("只能在原目录内重命名"),
         ));
     }
     Directory::open(root, parent)?.rename(from, to)

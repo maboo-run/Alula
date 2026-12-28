@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 impl Workspace {
     pub(super) fn begin_rename(
@@ -19,7 +21,7 @@ impl Workspace {
             return;
         }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            self.status = "无法编辑此文件名".into();
+            self.status = tr("无法编辑此文件名").into();
             cx.notify();
             return;
         };
@@ -121,7 +123,7 @@ impl Workspace {
         self.stop_automatic_refresh();
         self.read_snapshot(true, cx);
         self.start_index();
-        self.status = format!("已重命名为 {}", new.display());
+        self.status = tf!("已重命名为 {}", "Renamed to {}", new.display());
         cx.notify();
     }
 
@@ -137,23 +139,23 @@ impl Workspace {
                 && !name.eq_ignore_ascii_case(".git")
                 && !name.contains(['/', '\\'])
                 && !text.chars().any(char::is_control),
-            "请输入文件名，不能包含路径"
+            tr("请输入文件名，不能包含路径")
         );
         let new = old.with_file_name(name);
         anyhow::ensure!(
             !self.reading.tabs.paths().contains(&new) && !self.tools.drafts.contains_key(&new),
-            "该名称已在其他标签中使用"
+            tr("该名称已在其他标签中使用")
         );
         anyhow::ensure!(
             !self.snapshot.as_ref().is_some_and(|s| s
                 .changes
                 .iter()
                 .any(|c| (c.path == old || c.path == new) && c.conflicted())),
-            "请先解决此文件的 Git 冲突"
+            tr("请先解决此文件的 Git 冲突")
         );
         anyhow::ensure!(
             !self.source_dirty(old) || !media::supported(&new),
-            "请先保存文本再更改为媒体文件扩展名"
+            tr("请先保存文本再更改为媒体文件扩展名")
         );
         let source = navigation::SourceId::project(root, &new)?;
         alula_code::rename_project_file(root, old, &new)?;

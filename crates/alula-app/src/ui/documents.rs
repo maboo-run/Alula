@@ -1,5 +1,7 @@
 use super::*;
 use alula_platform::LineAnchor;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 enum Load {
     Open,
@@ -226,7 +228,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.busy || self.tools.saving {
-            self.warn_switch("切换文件", cx);
+            self.warn_switch(tr("切换文件"), cx);
         } else if self.editing_conflict {
             self.load_source_at(path, Load::FromMerge(snapshot.map(Arc::new)), cx);
         }
@@ -239,7 +241,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.tools.saving || self.editing_conflict {
-            self.warn_switch("切换文件", cx);
+            self.warn_switch(tr("切换文件"), cx);
         } else if !path.is_absolute() {
             self.load_source_at(path, Load::Markdown(fragment), cx);
         }
@@ -252,7 +254,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.tools.saving || self.editing_conflict {
-            self.warn_switch("切换文件", cx);
+            self.warn_switch(tr("切换文件"), cx);
             return;
         }
         self.load_source_at(path, Load::Jump(line), cx);
@@ -268,7 +270,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.tools.saving || (jump.from_merge && self.busy) {
-            self.warn_switch("切换文件", cx);
+            self.warn_switch(tr("切换文件"), cx);
             return;
         }
         self.remember_position(cx);
@@ -356,7 +358,7 @@ impl Workspace {
         };
         let page = if jump { Page::Code } else { self.page };
         if path.is_absolute() && (page != Page::Code || source.is_none()) {
-            self.status = "依赖源码只支持阅读".into();
+            self.status = tr("依赖源码只支持阅读").into();
             return;
         }
         if !jump && !self.park_before_open(&path, cx) {
@@ -412,7 +414,7 @@ impl Workspace {
             if self.loading_markdown() {
                 self.status.clear();
             } else {
-                self.status = format!("正在加载 {}…", path.display());
+                self.status = tf!("正在加载 {}…", "Loading {}…", path.display());
             }
         }
         let tx = self.sender.clone();
@@ -565,7 +567,7 @@ impl Workspace {
                         Some(s) => s,
                         None => navigation::SourceId::project(&root, &path)?,
                     };
-                    anyhow::ensure!(source.project_root() == root, "项目已切换");
+                    anyhow::ensure!(source.project_root() == root, tr("项目已切换"));
                     if media::supported(&path) {
                         return Ok(FileContent {
                             deleted: false,
@@ -592,7 +594,7 @@ impl Workspace {
                         } else {
                             anyhow::ensure!(
                                 t.source == source && t.verify(&text),
-                                "源码已修改，请重新查询"
+                                tr("源码已修改，请重新查询")
                             );
                             t.position.offset(&text)
                         }
@@ -631,10 +633,10 @@ impl Workspace {
             if ok && let Some((repo, versions, exists)) = metadata {
                 let mut authors = repo
                     .file_authors(&versions, &path)
-                    .unwrap_or_else(|_| ["作者未知".into(), "作者未知".into()]);
+                    .unwrap_or_else(|_| [tr("作者未知").into(), tr("作者未知").into()]);
                 for (author, present) in authors.iter_mut().zip(exists) {
                     if !present {
-                        *author = "无此文件".into()
+                        *author = tr("无此文件").into()
                     }
                 }
                 let _ = tx.send(Response::Authors(key, authors));
@@ -819,7 +821,7 @@ impl Workspace {
                 self.primary_page = Page::Code;
                 self.load_source(path, cx)
             }
-            Err(_) => self.warn_switch("跳转", cx),
+            Err(_) => self.warn_switch(tr("跳转"), cx),
             _ => {}
         }
     }

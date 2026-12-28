@@ -1,5 +1,7 @@
 //! Import the local, declarative subset of flowchart.js and Vega-Lite.
 //! Never resolve a URL, evaluate a transform, or read files from a spec.
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::fmt::Write;
@@ -15,8 +17,8 @@ pub(super) fn flowchart(input: &str) -> Result<String> {
     for line in input.lines().map(str::trim).filter(|s| !s.is_empty()) {
         if let Some((name, definition)) = line.split_once("=>") {
             let name = name.trim();
-            ensure!(id(name), "节点名称无效");
-            let (kind, label) = definition.split_once(':').context("节点缺少名称")?;
+            ensure!(id(name), tr("节点名称无效"));
+            let (kind, label) = definition.split_once(':').context(tr("节点缺少名称"))?;
             let label = label
                 .split(['|', ':'])
                 .next()
@@ -29,14 +31,17 @@ pub(super) fn flowchart(input: &str) -> Result<String> {
                 "inputoutput" | "input" | "output" => ("[/", "/]"),
                 "operation" => ("[", "]"),
                 "subroutine" => ("[[", "]]"),
-                _ => bail!("暂不支持节点类型 {kind}"),
+                _ => bail!(tf!(
+                    "暂不支持节点类型 {kind}",
+                    "Unsupported node type {kind}"
+                )),
             };
             writeln!(out, "node_{name}{left}\"{label}\"{right}")?;
         } else {
             let mut nodes = line.split("->").map(str::trim).peekable();
             while let Some(node) = nodes.next() {
                 let (name, branch) = node.split_once('(').unwrap_or((node, ""));
-                ensure!(id(name), "连线语法无效");
+                ensure!(id(name), tr("连线语法无效"));
                 write!(out, "node_{name}")?;
                 if nodes.peek().is_some() {
                     out.push_str(match branch.trim_end_matches(')').split(',').next() {
@@ -81,13 +86,13 @@ fn series<'a>(
             entry.get("transform").is_none()
                 && entry.get("params").is_none()
                 && entry.get("resolve").is_none(),
-            "暂不支持变换、参数或独立比例尺"
+            tr("暂不支持变换、参数或独立比例尺")
         );
         if let Some(channels) = entry.get("encoding") {
             ensure!(
                 channels
                     .as_object()
-                    .context("encoding 无效")?
+                    .context(tr("encoding 无效"))?
                     .iter()
                     .all(
                         |(k, v)| matches!(k.as_str(), "x" | "y" | "tooltip" | "color")
@@ -95,42 +100,42 @@ fn series<'a>(
                                 .iter()
                                 .all(|key| v.get(key).is_none())
                     ),
-                "暂不支持此编码或比例尺"
+                tr("暂不支持此编码或比例尺")
             );
         }
     }
     ensure!(
         x.get("aggregate").is_none() && y.get("sort").is_none(),
-        "仅支持 y 聚合与 x 排序"
+        tr("仅支持 y 聚合与 x 排序")
     );
-    let field = x["field"].as_str().context("缺少 x.field")?;
+    let field = x["field"].as_str().context(tr("缺少 x.field"))?;
     let op = y
         .get("aggregate")
-        .map(|v| v.as_str().context("聚合方式无效"))
+        .map(|v| v.as_str().context(tr("聚合方式无效")))
         .transpose()?;
     ensure!(
         matches!(
             op,
             None | Some("sum" | "count" | "min" | "max" | "mean" | "average")
         ),
-        "暂不支持此聚合方式"
+        tr("暂不支持此聚合方式")
     );
     let mut groups = std::collections::HashMap::<String, usize>::new();
     let mut labels = Vec::new();
     let mut ys: Vec<f64> = Vec::new();
     let mut counts = Vec::new();
     for row in rows {
-        let label = row.get(field).context("缺少 x 字段值")?;
+        let label = row.get(field).context(tr("缺少 x 字段值"))?;
         ensure!(
             label.is_string() || label.is_number() || label.is_boolean(),
-            "x 必须是文字、数字或布尔值"
+            tr("x 必须是文字、数字或布尔值")
         );
         let n = if op == Some("count") {
             1.
         } else {
-            row[y["field"].as_str().context("缺少 y.field")?]
+            row[y["field"].as_str().context(tr("缺少 y.field"))?]
                 .as_f64()
-                .context("y 字段必须为数字")?
+                .context(tr("y 字段必须为数字"))?
         };
         let index = if op.is_some() {
             *groups.entry(label.to_string()).or_insert(labels.len())
@@ -156,32 +161,32 @@ fn series<'a>(
             *n /= f64::from(count);
         }
     }
-    ensure!(ys.iter().all(|n| n.is_finite()), "聚合结果超出范围");
+    ensure!(ys.iter().all(|n| n.is_finite()), tr("聚合结果超出范围"));
     let mark = &layer["mark"];
     let color = if channel("color").is_null() {
         mark.get("color")
     } else {
         Some(&channel("color")["value"])
     }
-    .map(|v| v.as_str().context("仅支持固定颜色"))
+    .map(|v| v.as_str().context(tr("仅支持固定颜色")))
     .transpose()?
     .unwrap_or(accent);
     ensure!(
         color.len() <= 32
             && color.chars().all(|c| c == '#' || c.is_ascii_alphanumeric())
             && color.parse::<svgtypes::Color>().is_ok(),
-        "颜色无效"
+        tr("颜色无效")
     );
     let opacity = mark
         .get("opacity")
-        .map(|v| v.as_f64().context("透明度无效"))
+        .map(|v| v.as_f64().context(tr("透明度无效")))
         .transpose()?
         .unwrap_or(1.);
-    ensure!((0.0..=1.).contains(&opacity), "透明度超出范围");
+    ensure!((0.0..=1.).contains(&opacity), tr("透明度超出范围"));
     let mark = mark
         .as_str()
         .or_else(|| mark["type"].as_str())
-        .context("缺少 mark")?;
+        .context(tr("缺少 mark"))?;
     Ok(Series {
         mark,
         color,
@@ -208,21 +213,21 @@ pub(super) fn vega(input: &str, dark: bool) -> Result<String> {
     let spec: Value = serde_json::from_str(input)?;
     let values = spec["data"]["values"]
         .as_array()
-        .context("仅支持 data.values 内嵌数据")?;
+        .context(tr("仅支持 data.values 内嵌数据"))?;
     ensure!(
         spec["data"].get("url").is_none() && !values.is_empty() && values.len() <= 150,
-        "仅支持 1 到 150 条内嵌数据"
+        tr("仅支持 1 到 150 条内嵌数据")
     );
     let colors = &palette(dark)[..6];
     let layers = if let Some(layer) = spec.get("layer") {
-        let layers = layer.as_array().context("图层无效")?;
+        let layers = layer.as_array().context(tr("图层无效"))?;
         ensure!(
             (1..=colors.len()).contains(&layers.len())
                 && spec.get("mark").is_none()
                 && layers
                     .iter()
                     .all(|l| l.get("data").is_none() && l.get("layer").is_none()),
-            "仅支持共用内嵌数据的 1 到 6 个图层"
+            tr("仅支持共用内嵌数据的 1 到 6 个图层")
         );
         layers.as_slice()
     } else {
@@ -238,7 +243,7 @@ pub(super) fn vega(input: &str, dark: bool) -> Result<String> {
         layers
             .iter()
             .all(|s| s.x == first.x && s.labels == first.labels),
-        "图层必须共享横轴及分组"
+        tr("图层必须共享横轴及分组")
     );
     let mut indices: Vec<usize> = (0..first.labels.len()).collect();
     if !first.x["sort"].is_null() {
@@ -259,7 +264,7 @@ pub(super) fn vega(input: &str, dark: bool) -> Result<String> {
                 let cmp = first.ys[a].total_cmp(&first.ys[b]);
                 if order == "y" { cmp } else { cmp.reverse() }
             }),
-            _ => bail!("暂不支持此排序方式"),
+            _ => bail!(tr("暂不支持此排序方式")),
         }
     }
     let (low, high) = layers
@@ -267,7 +272,7 @@ pub(super) fn vega(input: &str, dark: bool) -> Result<String> {
         .flat_map(|s| &s.ys)
         .fold((0_f64, 0_f64), |(lo, hi), &n| (lo.min(n), hi.max(n)));
     let range = if high > low { high - low } else { 1. };
-    ensure!(range.is_finite(), "数值范围过大");
+    ensure!(range.is_finite(), tr("数值范围过大"));
     let color = if dark { "#e0e6ee" } else { "#354357" };
     let mut svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="680" height="336" font-size="13" font-family="sans-serif" fill="{color}">"#
@@ -340,7 +345,7 @@ pub(super) fn vega(input: &str, dark: bool) -> Result<String> {
                     r#"<circle cx="{left}" cy="{top}" r="4" fill="{accent}"/>"#
                 )?,
                 "area" => {}
-                _ => bail!("暂不支持此图形"),
+                _ => bail!(tr("暂不支持此图形")),
             }
             if matches!(layer.mark, "line" | "area") {
                 write!(points, "{left},{top} ")?;

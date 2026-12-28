@@ -1,6 +1,7 @@
 //! Shared code and disclosure surface. In the editor only the first and last visible
 //! edges of a block get corners. Interior rows meet without divider lines.
 use super::*;
+use alula_platform::i18n::tr;
 
 pub(super) const INSET: f32 = 16.;
 const RADIUS: f32 = 10.;
@@ -95,7 +96,7 @@ pub(in crate::ui) fn copy_button(
         .xsmall()
         .ghost()
         .icon(IconName::Copy)
-        .tooltip("复制代码")
+        .tooltip(tr("复制代码"))
         .disabled(body.is_empty())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();

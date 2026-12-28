@@ -1,6 +1,7 @@
 //! Typing invalidates the ranges, but keeps the document's baseline.
 //! Recheck it before applying an undoable edit to the active buffer.
 use super::*;
+use alula_platform::i18n::tr;
 mod marks;
 mod preview;
 use gpui_component::input::RopeExt;
@@ -282,11 +283,11 @@ impl Workspace {
                     } else if let Some(path) = s.selected.clone() {
                         s.select_file(path, cx);
                     }
-                    s.status = "磁盘文件已变化，请重新查看改动".into();
+                    s.status = tr("磁盘文件已变化，请重新查看改动").into();
                     return;
                 }
                 if !matches_head {
-                    s.status = "HEAD 已变化或无法读取，请刷新后再回滚".into();
+                    s.status = tr("HEAD 已变化或无法读取，请刷新后再回滚").into();
                     s.read_snapshot(true, cx);
                     return;
                 }

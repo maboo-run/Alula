@@ -1,4 +1,5 @@
 //! Core Text export is independent of the main-thread AppKit adapters.
+use crate::i18n::tr;
 use anyhow::{Result, ensure};
 use std::{fs::File, os::fd::AsRawFd};
 
@@ -30,11 +31,11 @@ pub fn write_pdf(output: &File, runs: &[(PdfStyle, String)]) -> Result<()> {
             utf16_length: usize,
         ) -> bool;
     }
-    ensure!(runs.len() <= 65_536, "PDF 排版片段过多，请分篇导出");
+    ensure!(runs.len() <= 65_536, tr("PDF 排版片段过多，请分篇导出"));
     let length: usize = runs.iter().map(|(_, t)| t.len()).sum();
     ensure!(
         length > 0 && length <= 4 * 1024 * 1024,
-        "PDF 正文为空或过长"
+        tr("PDF 正文为空或过长")
     );
     let mut utf16 = 0;
     let runs: Vec<_> = runs
@@ -54,7 +55,7 @@ pub fn write_pdf(output: &File, runs: &[(PdfStyle, String)]) -> Result<()> {
     let ok = unsafe { alula_pdf_export(output.as_raw_fd(), runs.as_ptr(), runs.len(), utf16) };
     ensure!(
         ok,
-        "PDF 生成失败，请检查可用空间或将长文分篇导出（最多 256 页、64 MiB）"
+        tr("PDF 生成失败，请检查可用空间或将长文分篇导出（最多 256 页、64 MiB）")
     );
     Ok(())
 }

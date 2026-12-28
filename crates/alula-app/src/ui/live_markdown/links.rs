@@ -1,6 +1,8 @@
 //! Source-indexed links. Only explicit HTTP(S) addresses leave the reader.
 //! Project links go through the same verified file loader as ordinary jumps.
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::{RopeExt, input::LineProjection};
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -79,7 +81,12 @@ impl Anchors {
         self.0
             .get(&slug(fragment))
             .map(|(offset, _)| *offset)
-            .ok_or_else(|| anyhow::anyhow!("未找到标题「{fragment}」"))
+            .ok_or_else(|| {
+                anyhow::anyhow!(tf!(
+                    "未找到标题「{fragment}」",
+                    "Heading “{fragment}” not found"
+                ))
+            })
     }
 }
 
@@ -410,7 +417,7 @@ impl Workspace {
                 let (path, fragment) = url.split_once('#').unwrap_or((url, ""));
                 let Ok(fragment) = percent_encoding::percent_decode_str(fragment).decode_utf8()
                 else {
-                    self.status = "标题编码无效".into();
+                    self.status = tr("标题编码无效").into();
                     cx.notify();
                     return;
                 };
@@ -421,7 +428,7 @@ impl Workspace {
                         .flatten()
                         .filter(|p| !p.as_os_str().is_empty())
                     else {
-                        self.status = "仅能跳转到当前项目内的相对路径".into();
+                        self.status = tr("仅能跳转到当前项目内的相对路径").into();
                         cx.notify();
                         return;
                     };
@@ -432,11 +439,11 @@ impl Workspace {
                 }
                 if target != current {
                     if self.tools.editing && !split {
-                        self.warn_switch("切换文件", cx);
+                        self.warn_switch(tr("切换文件"), cx);
                         return;
                     }
                     if !fragment.is_empty() && !media::markdown(&target) {
-                        self.status = "标题定位仅适用于 Markdown 文件".into();
+                        self.status = tr("标题定位仅适用于 Markdown 文件").into();
                         cx.notify();
                         return;
                     }

@@ -1,3 +1,4 @@
+use alula_platform::i18n::tr;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, ensure};
@@ -110,7 +111,7 @@ impl SourceId {
         if let Origin::Virtual(v) = &self.origin {
             ensure!(
                 Revision::of(&text) == v.revision,
-                "依赖源码已改变，请重新查询"
+                tr("依赖源码已改变，请重新查询")
             );
         }
         Ok(text)

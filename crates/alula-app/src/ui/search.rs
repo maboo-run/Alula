@@ -1,4 +1,6 @@
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 use gpui_component::input::RopeExt;
 use navigation::{Evidence, SourceId, Target};
 
@@ -58,7 +60,7 @@ impl Category {
         Self::Comment,
     ];
     fn label(self) -> &'static str {
-        ["定义", "测试", "Mock", "调用", "注释"][self as usize]
+        [tr("定义"), tr("测试"), "Mock", tr("调用"), tr("注释")][self as usize]
     }
     fn id(self) -> &'static str {
         [
@@ -284,8 +286,9 @@ impl Workspace {
         if self.lookup.review.is_some() {
             self.status.clear();
         } else if self.lookup.trail.len() > 1 {
-            self.status = format!(
+            self.status = tf!(
                 "{} 条结果 · 预览第 {} / {} 步",
+                "Results: {} · Preview step {} of {}",
                 self.search_hits.len(),
                 self.lookup.position + 1,
                 self.lookup.trail.len()
@@ -391,12 +394,15 @@ impl Workspace {
                     source.read(reader_bytes)?
                 };
                 let target = if let Some(t) = target {
-                    anyhow::ensure!(t.verify(&text), "源码已修改，请重新查询");
+                    anyhow::ensure!(t.verify(&text), tr("源码已修改，请重新查询"));
                     t
                 } else {
                     let hit = hit.unwrap();
                     let revision = navigation::Revision::of(&text);
-                    anyhow::ensure!(hit.revision.is_none_or(|r| r == revision), "搜索结果已过期");
+                    anyhow::ensure!(
+                        hit.revision.is_none_or(|r| r == revision),
+                        tr("搜索结果已过期")
+                    );
                     let position = if symbol {
                         navigation::Position {
                             row: hit.line.saturating_sub(1),
@@ -406,14 +412,14 @@ impl Workspace {
                         navigation::Position::from_search(&text, hit.line, hit.column).ok_or_else(
                             || {
                                 anyhow::anyhow!(if path_hit {
-                                    "行号或列号超出文件范围"
+                                    tr("行号或列号超出文件范围")
                                 } else {
-                                    "搜索结果已过期"
+                                    tr("搜索结果已过期")
                                 })
                             },
                         )?
                     };
-                    anyhow::ensure!(position.offset(&text).is_some(), "搜索结果已过期");
+                    anyhow::ensure!(position.offset(&text).is_some(), tr("搜索结果已过期"));
                     Target {
                         role: navigation::Role::Usage,
                         position,
@@ -459,8 +465,9 @@ impl Workspace {
     }
     pub(super) fn preview_title(&self) -> String {
         if let Some(target) = &self.reading.preview {
-            return format!(
+            return tf!(
                 "{}:{} · 只读预览",
+                "{}:{} · Read-only preview",
                 target.source.display(),
                 target.position.row + 1
             );
@@ -469,7 +476,7 @@ impl Workspace {
             return if media::markdown(source.path()) {
                 source.display()
             } else {
-                "正在加载预览…".into()
+                tr("正在加载预览…").into()
             };
         }
         if self.preview_picture.is_some()
@@ -477,7 +484,7 @@ impl Workspace {
         {
             return hit.path.display().to_string();
         }
-        "选择结果查看预览".into()
+        tr("选择结果查看预览").into()
     }
 
     fn preview_navigation(&self, cx: &Context<Self>) -> [Button; 2] {
@@ -485,14 +492,14 @@ impl Workspace {
             (
                 "preview-back",
                 "back",
-                "预览后退",
+                tr("预览后退"),
                 IconName::ArrowLeft,
                 true,
             ),
             (
                 "preview-forward",
                 "forward",
-                "预览前进",
+                tr("预览前进"),
                 IconName::ArrowRight,
                 false,
             ),
@@ -519,7 +526,7 @@ impl Workspace {
             let version = if t.source == snapshot.source && t.revision == snapshot.revision {
                 snapshot.label()
             } else {
-                "只读"
+                tr("只读")
             };
             format!("{}:{} · {version}", t.source.display(), t.position.row + 1)
         } else {
@@ -550,11 +557,11 @@ impl Workspace {
                             .xsmall()
                             .ghost()
                             .label(if self.editing_conflict {
-                                "返回合并"
+                                tr("返回合并")
                             } else {
-                                "返回对比"
+                                tr("返回对比")
                             })
-                            .tooltip("返回 · Esc")
+                            .tooltip(tr("返回 · Esc"))
                             .on_click(cx.listener(|s, _, w, cx| s.close_overlay(w, cx))),
                     ),
             )
@@ -609,8 +616,9 @@ impl Workspace {
         self.status = if filters.selected == 0 {
             filters.summary.clone()
         } else {
-            format!(
+            tf!(
                 "筛选后 {} / {} 条结果",
+                "Filtered results: {} / {}",
                 self.search_hits.len(),
                 filters.hits.len()
             )
@@ -633,7 +641,7 @@ impl Workspace {
                     .small()
                     .ghost()
                     .selected(f.selected == 0)
-                    .label(format!("全部 {}", f.masks.len()))
+                    .label(tf!("全部 {}", "All {}", f.masks.len()))
                     .on_click(cx.listener(|s, _, _, cx| s.toggle_category(None, cx))),
             )
             .children(Category::ALL.map(|c| {
@@ -679,7 +687,7 @@ impl Workspace {
                             .debug_selector(|| "search-case".into())
                             .label("Aa")
                             .small()
-                            .tooltip("区分代码和符号大小写")
+                            .tooltip(tr("区分代码和符号大小写"))
                             .selected(self.settings.case_sensitive)
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.settings.case_sensitive = !s.settings.case_sensitive;
@@ -690,7 +698,7 @@ impl Workspace {
                     .child(
                         Button::new("search-word")
                             .debug_selector(|| "search-word".into())
-                            .label("全词")
+                            .label(tr("全词"))
                             .small()
                             .selected(self.settings.whole_word)
                             .on_click(cx.listener(|s, _, _, cx| {
@@ -704,7 +712,7 @@ impl Workspace {
                             .debug_selector(|| "search-regex".into())
                             .label(".*")
                             .small()
-                            .tooltip("正则表达式 · 按行搜索正文")
+                            .tooltip(tr("正则表达式 · 按行搜索正文"))
                             .selected(self.search_regex)
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.search_regex = !s.search_regex;
@@ -722,7 +730,7 @@ impl Workspace {
                         Button::new("exit-search")
                             .debug_selector(|| "exit-search".into())
                             .icon(IconName::Close)
-                            .tooltip("关闭")
+                            .tooltip(tr("关闭"))
                             .ghost()
                             .small()
                             .on_click(cx.listener(|s, _, w, cx| s.close_overlay(w, cx))),
@@ -913,13 +921,14 @@ impl Workspace {
                                             .child(if let Some(error) = &self.lookup.error {
                                                 error.clone()
                                             } else if self.busy && !self.project_ready() {
-                                                "正在读取项目文件…".to_string()
+                                                tr("正在读取项目文件…").to_string()
                                             } else if self.lookup.loading {
-                                                "正在搜索…".to_string()
+                                                tr("正在搜索…").to_string()
                                             } else if self.query.read(cx).value().is_empty() {
-                                                "输入文件名，或用 路径:行号 直接定位".to_string()
+                                                tr("输入文件名，或用 路径:行号 直接定位")
+                                                    .to_string()
                                             } else if self.search_hits.is_empty() {
-                                                "没有匹配的结果".to_string()
+                                                tr("没有匹配的结果").to_string()
                                             } else {
                                                 self.status.clone()
                                             }),
@@ -1026,12 +1035,13 @@ impl Workspace {
         }
         self.lookup.path_hits = found.path_hits;
         self.lookup.symbol_hits = found.symbol_hits;
-        self.status = format!(
+        self.status = tf!(
             "{} 条结果 · {} 个文件名匹配{}",
+            "Results: {} · File name matches: {}{}",
             report.hits.len(),
             found.path_hits,
             if report.result_limit_reached || report.file_limit_reached {
-                " · 已截断"
+                tr(" · 已截断")
             } else {
                 ""
             }
@@ -1144,7 +1154,7 @@ impl Workspace {
             return;
         }
         if self.query.read(cx).value().trim().is_empty() {
-            self.status = "输入关键词搜索项目".into();
+            self.status = tr("输入关键词搜索项目").into();
             cx.notify();
             return;
         }
@@ -1215,7 +1225,7 @@ impl Workspace {
         let paths = self.files.clone();
         if !self.lookup.reused {
             self.lookup.loading = true;
-            self.status = "正在搜索…".into();
+            self.status = tr("正在搜索…").into();
         }
         std::thread::spawn(move || {
             let result = alula_code::project_search(

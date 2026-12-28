@@ -1,6 +1,8 @@
 //! Templates in the paragraph menu share the inline commands' UTF-8 edits.
 use super::formatting::{FormatText, InlineEdit};
 use super::*;
+use alula_platform::i18n::tr;
+use alula_platform::tf;
 
 #[derive(Clone, Copy)]
 pub(super) enum Insert {
@@ -61,11 +63,11 @@ impl Insert {
                 let end = doc.block_range(text, range.end).end.max(range.end);
                 let tail = &text[range.end..end];
                 let (from, label, target) = if note {
-                    (range.end, String::new(), "脚注内容")
+                    (range.end, String::new(), tr("脚注内容"))
                 } else {
                     (
                         range.start,
-                        format!("[{}]", selected("链接文字")),
+                        format!("[{}]", selected(tr("链接文字"))),
                         "https://",
                     )
                 };
@@ -75,11 +77,18 @@ impl Insert {
             }
             Self::Details => (
                 format!("<details>{nl}<summary>"),
-                "标题",
-                format!("</summary>{nl}{nl}{}{nl}{nl}</details>", selected("正文")),
+                tr("标题"),
+                format!(
+                    "</summary>{nl}{nl}{}{nl}{nl}</details>",
+                    selected(tr("正文"))
+                ),
             ),
-            Self::Definition if body.is_empty() => (String::new(), "术语", format!("{nl}: 释义")),
-            Self::Definition => (format!("{body}{nl}: "), "释义", String::new()),
+            Self::Definition if body.is_empty() => (
+                String::new(),
+                tr("术语"),
+                tf!("{nl}: 释义", "{nl}: Definition"),
+            ),
+            Self::Definition => (format!("{body}{nl}: "), tr("释义"), String::new()),
             Self::Contents => {
                 range.start = range.end;
                 ("[TOC]".into(), "", String::new())
