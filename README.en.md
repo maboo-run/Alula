@@ -10,19 +10,52 @@ When AI writes much of the code, more of your work goes into understanding what 
 
 To keep memory use low during review, Alula handles everyday code navigation with a local index. Language servers are off by default. You can enable them for individual languages as needed.
 
+Alula follows your system language by default. Switch between English and Simplified Chinese in **Settings → General → Interface language**.
+
+![Go retry logic in Alula with the file tree, symbol outline, and each line’s author and commit date](docs/images/line-authors.png)
+
 ## Key features
+
+### Review changes and resolve conflicts
 
 - **Git review** — Review staged and unstaged changes, browse commit history, and compare branches. See diffs side by side, highlight individual word changes, and trace the history of a line.
 - **Navigation from diffs** — Jump to definitions and find references directly from a changed line. Follow a call chain across files without losing your place in the diff.
-- **Built-in code navigation** — Find Go interface implementations, locate Vue component definitions, and jump between Java methods and MyBatis SQL statements without setting up a language server.
 - **Hunk-level controls** — Stage, unstage, or discard individual changes within a file.
 - **Three-way merge** — Compare the current and incoming versions side by side while editing the result in the center pane. Resolve conflicts one hunk at a time.
-- **Draft protection** — Source files open in read-only mode. If another tool changes a file while you edit it, Alula pauses autosave and keeps your draft so you can compare it with the version on disk.
+
+![Jump from a change in deliver.go to the definition of NextDelay in backoff.go, then return to the same line in the diff](docs/images/diff-navigation.gif)
+
+### Find callers and implementations
+
+**⌘-click** a method definition to see where it’s called. For longer lists, filter by filename or code snippet, then select a match to jump to the call site.
+
+![Command-click Handler.Send, type fall to narrow 13 references to 3, then jump to the backup call in fallback.go](docs/images/reference-picker.gif)
+
+<details>
+<summary>See five implementations of a Go interface method (⌥⌘-click)</summary>
+
+**⌥⌘-click** the same Go interface method to compare implementations by receiver type and open the one you want to read.
+
+![The implementation picker lists Channel, Fallback, Router, Timeout, and Webhook for Handler.Send, with Webhook selected](docs/images/go-implementations.png)
+
+</details>
+
+### Navigate and search code
+
+- **Built-in code navigation** — Find Go interface implementations, locate Vue component definitions, and jump between Java methods and MyBatis SQL statements without setting up a language server.
 - **Cross-repository search** — Search file names and contents across repositories, filter by path or file type, and preview matches in context.
-- **Project switching** — Each project remembers its open tabs, scroll positions, folded code, and place in a Git review.
 - **Optional language servers** — Enable a local language server for code completion, signature help, and formatting where supported.
+
+![Search for NextDelay, filter matches by definition, test, or call, and preview the source on the right](docs/images/search-preview.png)
+
+### Work across projects and write Markdown
+
+- **Project switching** — Each project remembers its open tabs, scroll positions, folded code, and place in a Git review.
+- **Draft protection** — Source files open in read-only mode. If another tool changes a file while you edit it, Alula pauses autosave and keeps your draft so you can compare it with the version on disk.
 - **Integrated terminal** — Run commands in your current project and keep multiple terminal sessions open.
 - **Markdown editing** — Edit formatted Markdown directly or preview it alongside the source. Edit tables in place, render Mermaid diagrams and math locally, and export to HTML or PDF.
+
+![Edit Markdown on the left and preview a Mermaid diagram of webhook retries and a policy table on the right](docs/images/markdown-split.png)
 
 ## Installing and updating on macOS
 
