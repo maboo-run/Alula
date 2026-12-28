@@ -52,7 +52,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             target: aarch64-apple-darwin
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
@@ -83,9 +83,24 @@ jobs:
         run: |
           python3 -m pip install --only-binary=:all: --require-hashes -r scripts/dmg-requirements.txt --target build/dmg-tools
           bash scripts/build-dmg.sh
+      - name: Get packaging tools from the workflow revision
+        if: runner.os != 'macOS'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: tooling
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts
+            patches
+          persist-credentials: false
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
+          # The first tag predates the Linux libc compatibility patch.
+          if [[ ! -f patches/xattr-0.2.3.patch ]]; then
+            cp tooling/patches/xattr-0.2.3.patch patches/
+            cp tooling/scripts/editor-patch.py scripts/
+          fi
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libfreetype-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-xcb-dev libxcb1-dev libx11-dev libxi-dev libxrandr-dev \
@@ -95,14 +110,6 @@ jobs:
         run: |
           python scripts/cargo.py test --locked -p alula-view
           python scripts/cargo.py build --locked --release -p alula-app --bin alula-app
-      - name: Get packaging tools from the workflow revision
-        if: runner.os != 'macOS'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          path: tooling
-          ref: ${{ github.sha }}
-          sparse-checkout: scripts
-          persist-credentials: false
       - name: Create and verify portable package
         if: runner.os != 'macOS'
         run: python tooling/scripts/package-desktop.py "${TAG#v}" "$TARGET"

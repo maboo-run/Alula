@@ -66,7 +66,7 @@ ALULA_WORKSPACE=/path/to/project ALULA_CASES="$PWD/build/cases.tsv" \
 
 ## 构建与缓存
 
-[scripts/editor-patch.py](../scripts/editor-patch.py) 校验锁定版本的压缩包，将 [GPUI](../patches/gpui-0.2.2.patch) 和 [GPUI Component](../patches/gpui-component-0.5.1.patch) 补丁应用到 `build/rust-patches/`。更新依赖时需要同步检查补丁、校验值和 Cargo.lock。直接运行 Cargo 会跳过这些路径覆盖。
+[scripts/editor-patch.py](../scripts/editor-patch.py) 校验锁定版本的压缩包，将 [GPUI](../patches/gpui-0.2.2.patch) 和 [GPUI Component](../patches/gpui-component-0.5.1.patch) 补丁应用到 `build/rust-patches/`。Linux 额外应用 [xattr 兼容补丁](../patches/xattr-0.2.3.patch)，使用系统的 `ENODATA` 表示扩展属性缺失。更新依赖时需要同步检查补丁、校验值和 Cargo.lock。直接运行 Cargo 会跳过这些路径覆盖。
 
 编译产物默认位于 `build/rust-target/`。缓存预算默认为 8 GiB，可设置 `ALULA_CACHE_LIMIT_GIB`。用 `bash scripts/cargo.sh clean` 清理编译缓存。
 
@@ -79,12 +79,14 @@ bash scripts/build-macos.sh release
 如需制作 DMG，[安装包脚本](../scripts/build-dmg.sh) 还需要 Swift、`SetFile` 和 Python 模块 `ds_store`、`mac_alias`。脚本会从 `build/dmg-tools/` 和 Python 环境中查找模块。默认会清理旧版安装包，保留旧版时使用以下命令。
 
 ```sh
+# 使用 Python 3.12，确保 python3 指向同一个解释器
+python3 -m pip install --only-binary=:all: --require-hashes -r scripts/dmg-requirements.txt --target build/dmg-tools
 ALULA_KEEP_PREVIOUS_PACKAGES=1 bash scripts/build-dmg.sh
 ```
 
-## 自动发布 macOS 版本
+## 自动发布桌面版本
 
-[发布工作流](../.github/workflows/release.yml)在推送 `vX.Y.Z` 格式的标签时运行。发布前同步更新 `Cargo.toml`、`Cargo.lock` 和 `resources/Info.plist` 中的版本号。将改动合入主分支后，确认当前提交就是要发布的版本，再执行以下命令。
+[发布工作流](../.github/workflows/release.yml)在推送 `vX.Y.Z` 格式的标签时运行。发布前同步更新 `Cargo.toml`、`Cargo.lock` 和 `resources/Info.plist` 中的版本号。将改动合入主分支后，确认当前提交就是要发布的版本，再在 macOS 上执行以下命令。
 
 ```sh
 version=$(plutil -extract CFBundleShortVersionString raw resources/Info.plist)
@@ -92,7 +94,17 @@ git tag -a "v$version" -m "Alula $version"
 git push origin "v$version"
 ```
 
-工作流在 Apple Silicon 上核对版本、构建、挂载并测试 DMG。通过后，独立的发布任务会复核 SHA-256，再把 DMG 和校验文件附到 GitHub Release。默认使用仓库自带的 `GITHUB_TOKEN`。安装包采用 ad-hoc 签名，未经 Apple 公证。
+工作流先核对标签、Cargo 工作区和 macOS 应用版本，再从同一提交并行构建三个平台的安装包。
+
+| 平台 | 下载文件 | 自动检查 |
+| --- | --- | --- |
+| macOS 13 及以上，Apple Silicon | DMG | 验证签名、挂载并检查布局、应用内容和索引进程 |
+| Windows x64 预览版 | ZIP | 运行布局测试，解压后逐文件核对 |
+| Linux x86_64 预览版，基于 Ubuntu 24.04 | tar.gz | 运行布局测试，检查共享库、解压内容和可执行权限 |
+
+只有发布任务拥有仓库写入权限。它会复核标签指向和每个安装包的 SHA-256，再通过 GitHub 自带的 `GITHUB_TOKEN` 创建 Release 并附上安装包与校验文件。macOS 版采用 ad-hoc 签名，未经 Apple 公证。预览版尚未全面验证桌面交互。
+
+如果发布前构建失败，可在 GitHub Actions 中重试失败的任务。如果需要用新版工作流重新打包已存在的标签，可在 **Actions → Release Alula → Run workflow** 中选中主分支，填入原标签。工作流会从标签读取应用源码，不覆盖已有 Release。
 
 ## 反馈与贡献
 

@@ -12,6 +12,11 @@ packages = {
     'gpui-0.2.2': '979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707',
     'gpui-component-0.5.1': 'd021d46b4088d3d93a57ccdf443da85695a77272108caca2f6fe5369f584966a',
 }
+# zed-async-tar uses xattr 0.2, which still references the removed Linux
+# ENOATTR alias. Linux reports missing extended attributes as ENODATA.
+if sys.platform == 'linux':
+    packages['xattr-0.2.3'] = '6d1526bbe5aaeb5eb06885f4d987bcdfa5e23187055de9b83fe00156a821fabc'
+
 cache = Path(os.environ.get('CARGO_HOME', Path.home() / '.cargo')) / 'registry/cache'
 
 
