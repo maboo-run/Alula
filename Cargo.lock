@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "alula-app"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "alula-code",
  "alula-core",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "alula-code"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "alula-core",
  "alula-platform",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "alula-core"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "alula-platform",
  "anyhow",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "alula-platform"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "alula-view"
-version = "0.4.8"
+version = "0.4.9"
 
 [[package]]
 name = "android_system_properties"
