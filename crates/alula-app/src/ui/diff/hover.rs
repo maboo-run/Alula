@@ -8,7 +8,7 @@ pub(super) struct CellLayout {
     pub visual: usize,
     pub left: bool,
     pub span: Range<usize>,
-    pub layout: TextLayout,
+    pub layout: Rc<paint::Line>,
 }
 
 pub(in crate::ui) struct Word {
@@ -35,7 +35,11 @@ impl Workspace {
         } else {
             row.new.as_ref()?
         };
-        let byte = cell.span.start + cell.layout.index_for_position(at).ok()?;
+        let byte = cell.span.start
+            + cell
+                .layout
+                .shaped
+                .index_for_x(at.x - cell.layout.bounds().left())?;
         let (before, after) = line.text.split_at_checked(byte)?;
         let word = words::hover_span(
             self.selected.as_deref()?,
@@ -54,8 +58,12 @@ impl Workspace {
                 continue;
             }
             let layout = &part.layout;
-            let start = layout.position_for_index(lo - part.span.start)?;
-            let end = layout.position_for_index(hi - part.span.start)?;
+            let position = |byte| {
+                layout.bounds().origin
+                    + point(layout.shaped.x_for_index(byte - part.span.start), px(0.))
+            };
+            let start = position(lo);
+            let end = position(hi);
             let visible_left = layout.bounds().left() + px(self.display.offset.get());
             let visible_right = if cell.left && !self.unified {
                 pane.center().x
@@ -64,7 +72,10 @@ impl Workspace {
             };
             let rect = Bounds::from_corners(
                 point(start.x.max(visible_left), start.y),
-                point(end.x.min(visible_right), start.y + layout.line_height()),
+                point(
+                    end.x.min(visible_right),
+                    start.y + layout.bounds().size.height,
+                ),
             )
             .intersect(&pane);
             if rect.size.width > px(0.) && rect.size.height > px(1.) {

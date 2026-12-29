@@ -211,6 +211,12 @@ impl Workspace {
     }
 
     pub(super) fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for browser in &self.ssh {
+            browser.update(cx, |b, cx| b.poll(window, cx));
+        }
+        if self.overlay == Overlay::Projects && self.ssh_modal_active(cx) {
+            self.close_overlay(window, cx);
+        }
         self.poll_updates(cx);
         self.poll_assistance(window, cx);
         self.poll_external_opens(window, cx);
@@ -983,7 +989,9 @@ impl Workspace {
                                     Some(&e.path) != self.drawers.stash_path.as_ref()
                                 })
                             {
-                                self.review_scroll.scroll_to_item(i, ScrollStrategy::Center);
+                                self.drawers
+                                    .stash_files_scroll
+                                    .scroll_to_item(i, ScrollStrategy::Center);
                                 self.select_file(entry.path.clone(), cx)
                             }
                         }

@@ -1,5 +1,6 @@
 use alula_platform::i18n::tr;
 use alula_platform::tf;
+mod app_assets;
 mod crash;
 #[cfg(target_os = "macos")]
 #[path = "bin/alula-index.rs"]
@@ -11,31 +12,9 @@ mod tabs;
 mod terminal_ui;
 mod ui;
 
+use app_assets::AppAssets;
 use gpui::*;
 use gpui_component::{Root, Theme, ThemeMode};
-use gpui_component_assets::Assets;
-struct AppAssets;
-impl AssetSource for AppAssets {
-    fn load(&self, path: &str) -> anyhow::Result<Option<std::borrow::Cow<'static, [u8]>>> {
-        let bytes: &'static [u8] = match path {
-            "icons/alula-image.svg" => include_bytes!("image.svg"),
-            "icons/alula-table.svg" => include_bytes!("table.svg"),
-            "icons/alula-refresh.svg" => include_bytes!("refresh.svg"),
-            "icons/alula-compare.svg" => include_bytes!("compare.svg"),
-            "icons/alula-edit.svg" => include_bytes!("edit.svg"),
-            "icons/alula-pin.svg" => include_bytes!("pin.svg"),
-            "icons/alula-left.svg" => include_bytes!("left.svg"),
-            "icons/alula-center.svg" => include_bytes!("center.svg"),
-            "icons/alula-right.svg" => include_bytes!("right.svg"),
-            "icons/alula-trash.svg" => include_bytes!("trash.svg"),
-            _ => return Assets.load(path),
-        };
-        Ok(Some(std::borrow::Cow::Borrowed(bytes)))
-    }
-    fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        Assets.list(path)
-    }
-}
 use ui::{OpenRepository, Quit, Refresh, SearchProject, ShowSettings, ToggleTerminal, Workspace};
 
 fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
@@ -86,6 +65,7 @@ fn application_menus(keys: &shortcuts::Runtime) -> Vec<Menu> {
             name: tr("文件").into(),
             items: vec![
                 MenuItem::action(tr("打开文件夹或文件…"), OpenRepository),
+                MenuItem::action(tr("打开 SSH 主机…"), ui::OpenSsh),
                 MenuItem::action(
                     keys.open_path_shortcut().map_or_else(
                         || tr("指定项目或文件路径…").to_string(),
@@ -133,6 +113,9 @@ fn application_menus(keys: &shortcuts::Runtime) -> Vec<Menu> {
 }
 
 fn main() {
+    if let Some(code) = alula_platform::ssh::session::run_askpass_if_requested() {
+        std::process::exit(code);
+    }
     crash::install();
     // The signed bundle has two entry points into the same binary. current_exe()
     // resolves symlinks, so use the invoked name, before touching GPUI or settings.
@@ -148,6 +131,11 @@ fn main() {
         .find(|s| !s.to_string_lossy().starts_with("--"))
         .map(std::path::PathBuf::from);
     let smoke = std::env::args().any(|s| s == "--smoke-test");
+    if smoke {
+        AppAssets
+            .check_icons()
+            .expect("Check bundled application icons");
+    }
     // AppKit may deliver openURLs before the first window exists.
     let (send, urls) = std::sync::mpsc::channel();
     let app = Application::new().with_assets(AppAssets);

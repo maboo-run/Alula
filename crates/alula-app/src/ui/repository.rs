@@ -443,6 +443,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_local_project(window, cx);
         let current = self.root.as_ref() == Some(&path) && self.project_ready();
         if current && !explicit && self.overlay == Overlay::None {
             return;

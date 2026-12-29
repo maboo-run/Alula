@@ -119,12 +119,7 @@ impl Workspace {
         self.show_merge(true, w, cx)
     }
     pub(super) fn selected_conflict(&self) -> bool {
-        self.snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot
-                .changes
-                .iter()
-                .any(|change| change.conflicted() && Some(&change.path) == self.selected.as_ref())
-        })
+        self.selected_changes().any(|change| change.conflicted())
     }
 
     // An unmerged index has no single old version. Show the working copy

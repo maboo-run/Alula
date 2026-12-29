@@ -55,6 +55,7 @@ mod quick_open;
 mod sdk;
 mod search;
 mod settings;
+mod ssh;
 mod stashes;
 mod tabs;
 mod workbench;
@@ -110,6 +111,7 @@ actions!(
     alula,
     [
         OpenRepository,
+        OpenSsh,
         OpenPath,
         Refresh,
         SearchProject,
@@ -253,13 +255,15 @@ struct TreeEntry {
     path: PathBuf,
     depth: usize,
     directory: bool,
-    scope: Option<bool>,
 }
 
 #[cfg(test)]
 type TestPicker = Box<dyn FnOnce(PathPromptOptions) -> anyhow::Result<Option<Vec<PathBuf>>>>;
 
 pub struct Workspace {
+    ssh: Vec<Entity<ssh::Browser>>,
+    active_ssh: Option<usize>,
+    ssh_tabs_scroll: ScrollHandle,
     focus: FocusHandle,
     root: Option<PathBuf>,
     repo_generation: u64,
@@ -659,7 +663,9 @@ impl Workspace {
             cx.subscribe_in(&stash_filter, window, |s, _, event, _, cx| {
                 if s.page == Page::Stashes && matches!(event, InputEvent::Change) {
                     s.rebuild_review_tree(cx);
-                    s.review_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    s.drawers
+                        .stash_files_scroll
+                        .scroll_to_item(0, ScrollStrategy::Top);
                     cx.notify();
                 }
             }),
@@ -706,6 +712,9 @@ impl Workspace {
         );
         let server = go.server(&settings);
         let mut this = Self {
+            ssh: Vec::new(),
+            active_ssh: None,
+            ssh_tabs_scroll: ScrollHandle::new(),
             go,
             server,
             assistance: None,
@@ -910,7 +919,7 @@ impl Workspace {
                 return false;
             }
             weak.update(cx, |s, cx| {
-                if s.allow_close || (!s.settings.confirm_close && !s.has_any_edits(cx)) {
+                if s.allow_close || (!s.settings.confirm_close && !s.needs_exit_confirmation(cx)) {
                     s.stop_tasks(window, cx);
                     s.allow_close = true;
                     true
@@ -936,7 +945,11 @@ impl Workspace {
                 } else {
                     let _ = weak_keys.update(cx, |s, cx| {
                         s.clear_symbol_hover(cx);
-                        s.shortcut_key(event, window, cx)
+                        if s.active_ssh.is_some() {
+                            s.ssh_key(event, window, cx)
+                        } else {
+                            s.shortcut_key(event, window, cx)
+                        }
                     });
                 }
             }));
@@ -1170,11 +1183,12 @@ impl Workspace {
             self.drawers.git_return = None;
             self.session.clear_review_origin();
         }
-        if self.page == Page::Changes && page == Page::Code {
+        if self.page == Page::Changes && matches!(page, Page::Code | Page::Stashes) {
             self.remember_working_diff();
         }
         self.remember_comparison();
-        let keep_history = self.history_visible() && page == Page::Stashes;
+        let keep_history = self.history_visible()
+            && (page == Page::Stashes || self.page == Page::Stashes && page == Page::Changes);
         if page == Page::Stashes && self.page == Page::Changes {
             self.drawers.changes_path = self.selected.clone();
         }
@@ -1197,6 +1211,15 @@ impl Workspace {
         self.listing_generation += 1;
         if let Some(p) = self.selected.clone() {
             self.session.request(p);
+        }
+        if self.page == Page::Stashes {
+            // The drawer keeps its own selection. Its read-only file list must
+            // not supply a path or loading state to the next Git view.
+            self.selected = None;
+            self.compared_files.clear();
+            self.comparison.tree = Arc::default();
+            self.comparison.loading = false;
+            self.comparison.error = None;
         }
         if self.page != page {
             self.reading_expanded = false;
@@ -1278,6 +1301,9 @@ impl Workspace {
 }
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.active_ssh.is_some() {
+            return self.ssh_view(window, cx);
+        }
         if self.is_diff_view() && self.preview_left.is_none() {
             self.sync_scrolled_change();
             self.reflow_diff(cx);
@@ -1295,9 +1321,7 @@ impl Render for Workspace {
             crate::palette::apply_settings(theme, &self.settings);
             colors::apply(theme, &self.settings, scope);
         }
-        // Virtual windows use only their own preferences, independent of the host.
-        let reduced = self.settings.reduced_motion
-            || (!cfg!(test) && alula_platform::prefers_reduced_motion());
+        let reduced = self.reduced_motion();
         self.tab_drag_frame(reduced, window, cx);
         if self.overlay == Overlay::Transfer {
             self.transfer_motion
@@ -1316,12 +1340,8 @@ impl Render for Workspace {
             reduced,
             window,
         );
-        self.drawers.frame(
-            self.history_visible(),
-            self.settings.outline_open,
-            reduced,
-            window,
-        );
+        self.drawers
+            .frame(self.history_visible(), &self.settings, reduced, window, cx);
         self.motion.frame(sidebar_visible, reduced, window);
         self.right_tabs_frame(reduced, window, cx);
         let (git_sheet, git_dialog) =
@@ -1347,6 +1367,7 @@ impl Render for Workspace {
                         s.open_paths(paths.paths(), w, cx)
                     }),
                 )
+                .on_action(cx.listener(|s, _: &OpenSsh, w, cx| s.open_ssh(w, cx)))
                 .on_action(cx.listener(|s, _: &OpenRepository, w, cx| s.choose_repository(w, cx)))
                 .on_action(cx.listener(|s, _: &OpenPath, w, cx| s.show_path_dialog(w, cx)))
                 .on_action(cx.listener(|s, _: &QuickOpen, w, cx| s.show_quick_open(w, cx)))
@@ -1415,6 +1436,7 @@ impl Render for Workspace {
                 cx.stop_propagation();
                 s.confirm_quit(w, cx)
             }))
+            .on_action(cx.listener(|s, _: &OpenSsh, w, cx| s.open_ssh(w, cx)))
             .on_action(cx.listener(|s, _: &OpenRepository, w, cx| s.choose_repository(w, cx)))
             .on_action(cx.listener(|s, _: &OpenPath, w, cx| s.show_path_dialog(w, cx)))
             .on_action(cx.listener(|s, _: &Refresh, _, cx| s.refresh(cx)))
@@ -1479,15 +1501,7 @@ impl Render for Workspace {
             .child(div().flex_1().min_h_0().child(workspace))
             .children(self.signature_bar(window, cx))
             .child(
-                div()
-                    .h(px(28.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                content::status_bar(cx)
                     .when(document, |d| d.child(self.breadcrumbs(window, cx)))
                     .child(
                         div()
@@ -1612,6 +1626,8 @@ impl Drop for Workspace {
 
 impl Workspace {
     fn stop_tasks(&mut self, window: &Window, cx: &App) {
+        self.active_ssh = None;
+        self.ssh.clear();
         if self.settings.restore_window {
             let bounds = window.window_bounds().get_bounds();
             self.settings.window.width = Some(bounds.size.width.into());
@@ -1632,11 +1648,18 @@ impl Workspace {
         self.text_index = None;
         self.terminal = Default::default();
     }
+    fn needs_exit_confirmation(&self, cx: &App) -> bool {
+        self.has_any_edits(cx) || self.ssh_needs_confirmation(cx)
+    }
+    fn ssh_needs_confirmation(&self, cx: &App) -> bool {
+        self.ssh.iter().any(|b| b.read(cx).needs_confirmation())
+    }
+
     fn confirm_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if prompt::active(window, cx).is_some() {
             return;
         }
-        if !self.settings.confirm_close && !self.has_any_edits(cx) {
+        if !self.settings.confirm_close && !self.needs_exit_confirmation(cx) {
             self.stop_tasks(window, cx);
             self.allow_close = true;
             cx.quit();
@@ -1647,8 +1670,12 @@ impl Workspace {
             window,
             PromptLevel::Critical,
             tr("退出 Alula？"),
-            self.has_any_edits(cx)
-                .then_some(tr("退出将丢失未保存的文件或合并编辑。")),
+            if self.ssh_needs_confirmation(cx) {
+                Some(tr("退出会中断远程任务并丢弃所有未保存的编辑。"))
+            } else {
+                self.has_any_edits(cx)
+                    .then_some(tr("退出将丢失未保存的文件或合并编辑。"))
+            },
             &[tr("取消"), tr("退出")],
             cx,
         );
@@ -1678,6 +1705,10 @@ fn refresh_icon() -> gpui_component::Icon {
 
 fn compare_icon() -> gpui_component::Icon {
     gpui_component::Icon::default().path("icons/alula-compare.svg")
+}
+
+fn ssh_host_icon() -> gpui_component::Icon {
+    gpui_component::Icon::default().path("icons/alula-server.svg")
 }
 impl Workspace {
     fn return_button(&self, cx: &mut Context<Self>) -> Button {

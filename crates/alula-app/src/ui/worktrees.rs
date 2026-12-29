@@ -18,6 +18,11 @@ pub(super) struct Form {
 
 impl Form {
     #[cfg(test)]
+    pub(super) fn target_text(&self, cx: &App) -> String {
+        self.path.read(cx).value().to_string()
+    }
+
+    #[cfg(test)]
     pub(super) fn ref_state(&self, cx: &App) -> (String, bool) {
         (
             self.ref_input().read(cx).value().to_string(),
@@ -296,6 +301,7 @@ impl Workspace {
                         ))
                         .when(input == form.ref_input(), |d| {
                             d.on_click(cx.listener(|s, _, w, cx| {
+                                cx.stop_propagation();
                                 if s.tree_form.as_ref().is_some_and(|f| f.picker.is_none()) {
                                     s.choose_ref(false, w, cx);
                                 }
@@ -309,17 +315,6 @@ impl Workspace {
                                         ),
                                     )
                                 },
-                            )
-                        })
-                        .when(input != form.ref_input(), |d| {
-                            d.on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|s, _, _, cx| {
-                                    if let Some(f) = &mut s.tree_form {
-                                        f.picker = None;
-                                        cx.notify();
-                                    }
-                                }),
                             )
                         }),
                 )
@@ -441,6 +436,7 @@ impl Workspace {
             Some(_) => tr("创建工作树"),
         };
         let mut card = popover_card(cx)
+            .id("tree-card")
             .debug_selector(|| "tree-card".into())
             .w(px(536.))
             .flex()
@@ -506,7 +502,19 @@ impl Workspace {
                     ),
             );
         if let Some(form) = &self.tree_form {
-            card = card.child(self.tree_fields(form, cx));
+            // Let the clicked control handle the click first. In particular,
+            // Back must close just the picker, and inputs must keep focus.
+            card = card
+                .when(form.picker.is_some(), |d| {
+                    d.on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(f) = &mut s.tree_form
+                            && f.picker.take().is_some()
+                        {
+                            cx.notify();
+                        }
+                    }))
+                })
+                .child(self.tree_fields(form, cx));
         } else {
             card = card.child(
                 div()

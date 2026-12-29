@@ -749,7 +749,7 @@ impl Workspace {
                         uniform_list(
                             "source-diff",
                             preview.rows.len(),
-                            cx.processor(move |s, range: Range<usize>, _, cx| {
+                            cx.processor(move |s, range: Range<usize>, w, cx| {
                                 let Some(p) =
                                     s.tools.review.as_ref().and_then(|r| r.preview.as_ref())
                                 else {
@@ -764,14 +764,7 @@ impl Workspace {
                                             .flex()
                                             .w_full()
                                             .h(px(font + 9.))
-                                            .children(p.display.cells(
-                                                row,
-                                                None,
-                                                row.kind != DiffKind::Equal,
-                                                font,
-                                                i,
-                                                cx,
-                                            ))
+                                            .children(p.display.cells(row, None, font, i, w, cx))
                                     })
                                     .collect()
                             }),

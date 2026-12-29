@@ -26,22 +26,7 @@ pub(super) struct Selection {
 impl hover::CellLayout {
     fn position(&self, x: Pixels) -> Position {
         let dx = x - self.layout.bounds().left();
-        let byte = self.layout.line_layout_for_index(0).map_or(0, |line| {
-            let run = &line.unwrapped_layout;
-            // GPUI otherwise snaps straight to EOL just past the last
-            // glyph origin. Use its midpoint like every other glyph.
-            if let Some(last) = run.runs.iter().rev().find_map(|r| r.glyphs.last())
-                && dx >= last.position.x
-            {
-                if dx < (last.position.x + run.width) / 2. {
-                    last.index
-                } else {
-                    run.len
-                }
-            } else {
-                run.closest_index_for_x(dx)
-            }
-        });
+        let byte = self.layout.shaped.closest_index_for_x(dx);
         Position {
             visual: self.visual,
             byte: self.span.start + byte,

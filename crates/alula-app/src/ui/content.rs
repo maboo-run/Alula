@@ -78,6 +78,18 @@ fn welcome_mark() -> impl IntoElement {
         )
 }
 
+pub(super) fn status_bar(cx: &App) -> Div {
+    div()
+        .h(px(28.))
+        .px_3()
+        .flex()
+        .items_center()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+}
+
 pub(super) fn state_button(id: &'static str, active: bool, cx: &App) -> Button {
     Button::new(id)
         .debug_selector(move || id.into())

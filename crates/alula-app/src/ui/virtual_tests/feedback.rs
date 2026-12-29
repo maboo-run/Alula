@@ -80,6 +80,8 @@ fn switch_notice_covers_project_tabs_picker_close_and_background_drafts(cx: &mut
     click(win, "close-project-1");
     switch_notice(&view, win, true, &["关闭项目", "保存", "a.go"]);
     click(win, "add-project");
+    win.update(|_, cx| assert!(view.read(cx).overlay == Overlay::Projects));
+    click(win, "recent-1");
     switch_notice(&view, win, true, &["切换项目", "保存", "a.go"]);
     win.update(|_, cx| assert!(view.read(cx).overlay == Overlay::None));
     click(win, "file-1");

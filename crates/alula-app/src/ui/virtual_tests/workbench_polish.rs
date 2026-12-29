@@ -791,6 +791,61 @@ fn workbench_tree_reopen_discovers_cli_and_disables_occupied_local_branch(cx: &m
 }
 
 #[gpui::test]
+fn workbench_tree_picker_dismisses_on_outside_click_without_stealing_focus(
+    cx: &mut TestAppContext,
+) {
+    let repo = repository();
+    let root = repo.path().canonicalize().unwrap();
+    let (view, win) = workspace(cx);
+    win.update(|_, cx| view.update(cx, |s, cx| s.open(root, cx)));
+    poll_until(&view, win, |s| s.snapshot.is_some() && !s.busy);
+    click(win, "branch-picker");
+    click(win, "branch-action-6");
+    poll_until(&view, win, |s| s.worktrees.len() == 1);
+    click(win, "add-tree");
+    let state = |win: &mut VisualTestContext| {
+        win.update(|_, cx| view.read(cx).tree_form.as_ref().unwrap().ref_state(cx))
+    };
+    let blank = |win: &mut VisualTestContext| {
+        let card = win.debug_bounds("tree-card").unwrap();
+        win.simulate_click(
+            point(card.left() + px(8.), card.center().y),
+            Modifiers::default(),
+        );
+        win.run_until_parked();
+    };
+
+    click(win, "tree-base");
+    click(win, "tree-base");
+    assert_eq!(state(win), ("HEAD".into(), true));
+    blank(win);
+    assert_eq!(state(win), ("HEAD".into(), false));
+    click(win, "tree-arrow");
+    assert!(win.debug_bounds("tree-target").is_some());
+    click(win, "tree-path");
+    assert_eq!(state(win), ("HEAD".into(), false));
+    win.simulate_keystrokes("cmd-a backspace");
+    win.run_until_parked();
+    win.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).tree_form.as_ref().unwrap().target_text(cx),
+            ""
+        )
+    });
+
+    click(win, "tree-base");
+    click(win, "tree-existing");
+    assert_eq!(state(win), (String::new(), false));
+    click(win, "tree-branch");
+    click(win, "tree-ref-0");
+    assert_eq!(state(win), ("base".into(), false));
+    click(win, "tree-branch");
+    assert!(state(win).1);
+    blank(win);
+    assert_eq!(state(win), ("base".into(), false));
+}
+
+#[gpui::test]
 fn workbench_tree_direct_typing_and_async_ref_selection(cx: &mut TestAppContext) {
     let repo = repository();
     let root = repo.path().canonicalize().unwrap();

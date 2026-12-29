@@ -221,7 +221,9 @@ impl Workspace {
         self.comparison.error = None;
         self.comparison.summary = None;
         self.comparison.trees = None;
-        self.review_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.drawers
+            .stash_files_scroll
+            .scroll_to_item(0, ScrollStrategy::Top);
         self.selected_stash = Some(id.clone());
         self.selected = None;
         self.compared_files.clear();

@@ -1,7 +1,7 @@
 use super::*;
 use alula_core::Stash;
 use alula_platform::{i18n::tr, tf};
-use gpui_component::checkbox::Checkbox;
+use gpui_component::{Icon, checkbox::Checkbox};
 
 /// The action owns a snapshot of the clicked row, independently of the preview.
 pub(super) struct Confirmation {
@@ -24,6 +24,15 @@ fn description(entry: &Stash) -> (&str, &str) {
                 .map(|branch| (subject, branch))
         })
         .unwrap_or((message, ""))
+}
+
+// Git supplies %cI. Keep the recorded date and time, as in the commit list.
+fn stash_time(entry: &Stash) -> String {
+    entry
+        .date
+        .get(..16)
+        .unwrap_or(&entry.date)
+        .replace('T', " ")
 }
 
 impl Workspace {
@@ -164,8 +173,9 @@ impl Workspace {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(format!(
-                        "{}  ·  {}  {:.10}",
-                        entry.selector, branch, entry.date
+                        "{}  ·  {}  {branch}",
+                        entry.selector,
+                        stash_time(entry)
                     )),
             )
     }
@@ -196,74 +206,129 @@ impl Workspace {
         let id = entry.id.clone();
         let (subject, branch) = description(entry);
         let selected = self.page == Page::Stashes && Some(&id) == self.selected_stash.as_ref();
-        div()
-            .id(("stash", i))
-            .h(px(48.))
-            .px_1()
+        let details = format!("{}  ·  {}\n{}", entry.selector, entry.date, entry.message);
+        let actions = div()
+            .debug_selector(|| format!("stash-actions-{i}"))
             .flex()
-            .items_center()
-            .rounded_md()
-            .when(selected, |d| d.bg(cx.theme().primary.opacity(0.12)))
-            .when(!selected, |d| d.hover(|d| d.bg(cx.theme().accent)))
-            .child(
-                div()
-                    .id(("stash-preview", i))
-                    .debug_selector(|| format!("stash-preview-{i}"))
-                    .h_full()
-                    .flex_1()
-                    .min_w_0()
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(gpui_component::Icon::new(IconName::Inbox).small())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_sm().truncate().child(subject.to_owned()))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!("{}  {branch}", entry.selector)),
-                            ),
-                    )
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        if s.unsaved_edits(cx) || s.editing_conflict {
-                            return;
-                        }
-                        search::replace_input(&s.stash_filter, "", w, cx);
-                        s.focus.focus(w);
-                        if s.selected_stash.as_ref() != Some(&id) {
-                            s.drawers.stash_path = None;
-                        }
-                        s.selected_stash = Some(id.clone());
-                        if s.page == Page::Stashes {
-                            s.preview_stash(id.clone(), cx);
-                        } else {
-                            s.nav(Page::Stashes, cx);
-                        }
-                    })),
-            )
+            .flex_shrink_0()
+            .invisible()
+            .group_hover("stash-row", |d| d.visible())
             .children([false, true].map(|delete| {
                 let entry = entry.clone();
                 let (action, icon, tip) = if delete {
-                    ("stash-delete", IconName::Delete, tr("删除整条贮藏"))
+                    (
+                        "stash-delete",
+                        Icon::default()
+                            .path("icons/alula-trash.svg")
+                            .text_color(cx.theme().danger),
+                        tr("删除整条贮藏"),
+                    )
                 } else {
-                    ("stash-restore", IconName::Undo2, tr("恢复整条贮藏"))
+                    (
+                        "stash-restore",
+                        Icon::new(IconName::Undo2),
+                        tr("恢复整条贮藏"),
+                    )
                 };
                 Button::new((action, i))
                     .debug_selector(|| format!("{action}-{i}"))
                     .ghost()
-                    .small()
+                    .xsmall()
                     .icon(icon)
                     .tooltip(format!("{tip} · {}", entry.selector))
                     .disabled(self.busy)
-                    .on_click(
-                        cx.listener(move |s, _, w, cx| s.ask_stash(entry.clone(), delete, w, cx)),
-                    )
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        cx.stop_propagation();
+                        s.ask_stash(entry.clone(), delete, w, cx);
+                    }))
+            }));
+        let title = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(21.))
+            .gap_1()
+            .child(
+                div()
+                    .debug_selector(|| format!("stash-title-{i}"))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .child(subject.to_owned()),
+            )
+            .child(actions);
+        let metadata = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(18.))
+            .gap_1()
+            .text_size(px(11.))
+            .text_color(cx.theme().muted_foreground)
+            .child(
+                div()
+                    .debug_selector(|| format!("stash-branch-{i}"))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(format!("{}  {branch}", entry.selector)),
+            )
+            .child(
+                div()
+                    .debug_selector(|| format!("stash-date-{i}"))
+                    .whitespace_nowrap()
+                    .flex_shrink_0()
+                    .child(stash_time(entry)),
+            );
+        div()
+            .id(("stash-preview", i))
+            .debug_selector(|| format!("stash-preview-{i}"))
+            .group("stash-row")
+            .w_full()
+            .h(px(48.))
+            .pl_1()
+            .pr_2()
+            .flex()
+            .items_center()
+            .gap_1()
+            .cursor_pointer()
+            .rounded_md()
+            .when(selected, |d| d.bg(cx.theme().primary.opacity(0.12)))
+            .when(!selected, |d| d.hover(|d| d.bg(cx.theme().accent)))
+            .child(Icon::new(IconName::Inbox).small())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .flex_1()
+                    .min_w_0()
+                    .child(title)
+                    .child(metadata),
+            )
+            .tooltip(move |w, cx| {
+                let text = details.clone();
+                gpui_component::tooltip::Tooltip::element(move |_, _| {
+                    div().max_w(px(520.)).child(text.clone())
+                })
+                .build(w, cx)
+            })
+            .on_click(cx.listener(move |s, _, w, cx| {
+                if s.unsaved_edits(cx) || s.editing_conflict {
+                    return;
+                }
+                search::replace_input(&s.stash_filter, "", w, cx);
+                s.focus.focus(w);
+                if s.selected_stash.as_ref() != Some(&id) {
+                    s.drawers.stash_path = None;
+                }
+                s.selected_stash = Some(id.clone());
+                if s.page == Page::Stashes {
+                    s.preview_stash(id.clone(), cx);
+                } else {
+                    s.nav(Page::Stashes, cx);
+                }
             }))
             .into_any_element()
     }

@@ -49,6 +49,19 @@ pub(super) fn short(name: &str) -> &str {
         .find_map(|prefix| name.strip_prefix(prefix))
         .unwrap_or(name)
 }
+// The query is trimmed and case-folded by the caller, once per edit.
+pub(super) fn matches_ref(name: &str, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let label = if query.starts_with("refs/") {
+        name
+    } else {
+        short(name)
+    };
+    label.to_lowercase().contains(query)
+}
+
 fn branch_tip(name: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |w, cx| {
         let name = name.clone();

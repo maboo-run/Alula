@@ -123,6 +123,12 @@ impl Matches {
     pub fn current_offset(&self) -> Option<usize> {
         self.offsets.get(self.current).copied()
     }
+    pub fn has_diff_row(&self, visual: usize) -> bool {
+        self.markers
+            .binary_search_by_key(&visual, |&(row, _)| row)
+            .is_ok()
+    }
+
     pub fn diff_styles<'a>(
         &'a self,
         line: &'a alula_code::DiffLine,

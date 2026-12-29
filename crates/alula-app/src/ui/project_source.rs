@@ -174,8 +174,7 @@ impl Workspace {
         if self.folding.blocks.is_empty() {
             self.refresh_folds(cx);
         }
-        self.drawers
-            .frame(false, self.settings.outline_open, true, w);
+        self.drawers.frame(false, &self.settings, true, w, cx);
         self.schedule_preload(cx);
         if self.drawers.outline.is_empty() {
             self.refresh_outline();

@@ -43,14 +43,11 @@ impl Workspace {
             && !self.busy
             && !self.editing_conflict
             && matches!(self.page, Page::Code | Page::Changes)
-            && self.selected.as_ref().is_some_and(|path| {
-                !path.is_absolute()
-                    && self.snapshot.as_ref().is_some_and(|snap| {
-                        snap.changes
-                            .iter()
-                            .any(|c| &c.path == path && !c.conflicted())
-                    })
-            })
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|path| !path.is_absolute())
+            && self.selected_changes().any(|change| !change.conflicted())
     }
 
     pub(super) fn set_staged(&mut self, stage: bool, cx: &mut Context<Self>) {

@@ -1,6 +1,6 @@
 # Alula 开发手册
 
-仓库根目录是 Cargo 工作区，主要桌面目标为 Apple Silicon 上的 macOS 13 及以上版本。
+仓库根目录是 Cargo 工作区，主要桌面目标为 Apple Silicon 上的 macOS 13 及以上版本。界面交互、文件读写与验收要求见[开发约定](../AGENTS.md)。
 
 ## 从源码运行
 
@@ -75,6 +75,8 @@ bash scripts/build-macos.sh release
 ```
 
 优化构建会在 `build/rust-macos/` 生成 Alula.app 和 ZIP。应用采用本地 ad-hoc 签名，未经 Apple 公证。用 `debug` 可生成单独的调试包。通过 `ALULA_RUST_BUILD_ROOT` 自定义输出目录。构建脚本会收集[第三方许可](../resources/licenses/README.md)。
+
+调试包和发布包都应内置 GPUI 公共图标和 Alula 自有图标。运行 `--smoke-test` 时，应用会检查图标能否从可执行文件中加载。单元测试 `every_icon_is_embedded_and_renders_visible_pixels` 还会逐个渲染 SVG，检查是否有可见像素。
 
 如需制作 DMG，[安装包脚本](../scripts/build-dmg.sh) 还需要 Swift、`SetFile` 和 Python 模块 `ds_store`、`mac_alias`。脚本会从 `build/dmg-tools/` 和 Python 环境中查找模块。默认会清理旧版安装包，保留旧版时使用以下命令。
 

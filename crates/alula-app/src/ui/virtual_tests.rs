@@ -12,7 +12,9 @@ fn workbench_events(cx: &mut TestAppContext) {
     let (view, cx) = workspace(cx);
     check_interactions(&view, cx);
 }
-fn workspace(cx: &mut TestAppContext) -> (gpui::Entity<Workspace>, &mut gpui::VisualTestContext) {
+pub(super) fn workspace(
+    cx: &mut TestAppContext,
+) -> (gpui::Entity<Workspace>, &mut gpui::VisualTestContext) {
     cx.update(gpui_component::init);
     let mut workspace = None;
     let (_, cx) = cx.add_window_view(|w, cx| {
@@ -821,7 +823,7 @@ fn hold_worker_wake(
     wake
 }
 
-fn poll_until(
+pub(super) fn poll_until(
     view: &gpui::Entity<Workspace>,
     cx: &mut gpui::VisualTestContext,
     ready: impl Fn(&Workspace) -> bool,
@@ -856,7 +858,7 @@ fn toolbar_gap(cx: &mut gpui::VisualTestContext) -> gpui::Pixels {
     cx.debug_bounds("search-project").unwrap().left()
         - cx.debug_bounds("branch-picker").unwrap().right()
 }
-fn click(cx: &mut gpui::VisualTestContext, id: &'static str) {
+pub(super) fn click(cx: &mut gpui::VisualTestContext, id: &'static str) {
     let p = cx
         .debug_bounds(id)
         .unwrap_or_else(|| panic!("{id} missing"))
@@ -877,7 +879,7 @@ fn has_dialog(win: &mut gpui::VisualTestContext) -> bool {
     win.update(|w, cx| super::prompt::active(w, cx).is_some())
 }
 
-fn answer_dialog(win: &mut gpui::VisualTestContext, label: &str) {
+pub(super) fn answer_dialog(win: &mut gpui::VisualTestContext, label: &str) {
     win.run_until_parked();
     let i = win.update(|w, cx| {
         let dialog = super::prompt::active(w, cx).expect("expected an in-app confirmation");
@@ -2398,7 +2400,7 @@ fn general_appearance_and_git_preferences(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         let s = view.read(cx);
         assert_eq!(s.timeline.branch.as_deref(), Some("HEAD"));
-        assert_eq!(s.change_entries()[0].scope, Some(true));
+        assert!(s.change_rows("").entries[0].staged);
         assert!(s.settings.confirm_close && !s.settings.git_line_counts);
         assert_eq!(cx.theme().font_size, px(17.));
         assert_eq!(cx.theme().primary, gpui::rgb(0x087e75).into());

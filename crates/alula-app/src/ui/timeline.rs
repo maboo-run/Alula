@@ -3,9 +3,12 @@ use alula_core::HistoryScope;
 use alula_platform::i18n::tr;
 use alula_platform::tf;
 
+mod scope_picker;
+
 pub(super) type PageData = (Arc<HistoryScope>, Vec<Commit>);
 #[derive(Default)]
 pub(super) struct Timeline {
+    pub picker: Option<scope_picker::Picker>,
     pub containing: Option<commit_branches::Lookup>,
     pub scope: Option<Arc<HistoryScope>>,
     pub branch: Option<String>,
@@ -323,85 +326,13 @@ impl Workspace {
             .into_any_element()
     }
     pub(super) fn log_filters(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.weak_entity();
-        let selected = self.timeline.branch.clone();
-        let anchor = self.history_anchor.is_some();
-        let scope = if anchor {
-            tr("从当前行的提交开始").to_owned()
-        } else {
-            self.timeline.title()
-        };
-        let refs_view = view.clone();
         div()
             .flex()
             .items_center()
             .gap_1()
             .px_1()
             .pb_1()
-            .child(
-                Button::new("log-scope")
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::ChevronDown)
-                    .label(if anchor {
-                        tr("行历史")
-                    } else if selected.as_deref() == Some("HEAD") {
-                        tr("当前")
-                    } else if selected.is_some() {
-                        tr("分支")
-                    } else {
-                        tr("全部")
-                    })
-                    .tooltip(tf!(
-                        "{scope}\n筛选本地分支、远程分支或标签",
-                        "{scope}\nFilter local branches, remote branches or tags"
-                    ))
-                    .dropdown_menu(move |mut menu, _, cx| {
-                        menu = menu.scrollable(true).max_h(px(370.));
-                        let refs = refs_view
-                            .upgrade()
-                            .and_then(|v| {
-                                v.read(cx).snapshot.as_ref().map(|s| {
-                                    s.refs.iter().map(|r| r.name.clone()).collect::<Vec<_>>()
-                                })
-                            })
-                            .unwrap_or_default();
-                        for name in [None, Some("HEAD".to_owned())]
-                            .into_iter()
-                            .chain(refs.into_iter().map(Some))
-                        {
-                            let view = view.clone();
-                            let label = name
-                                .as_deref()
-                                .map(|n| {
-                                    if n == "HEAD" {
-                                        return tr("当前分支（HEAD）").into();
-                                    }
-                                    let kind = if n.starts_with("refs/heads/") {
-                                        tr("本地")
-                                    } else if n.starts_with("refs/tags/") {
-                                        tr("标签")
-                                    } else {
-                                        tr("远程")
-                                    };
-                                    format!("{kind}  {}", branches::short(n))
-                                })
-                                .unwrap_or_else(|| tr("全部分支与标签").into());
-                            menu = menu.item(
-                                PopupMenuItem::new(label)
-                                    .checked(!anchor && name == selected)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = view.update(cx, |s, cx| {
-                                            s.history_anchor = None;
-                                            s.timeline.branch = name.clone();
-                                            s.load_history(false, cx);
-                                        });
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
-            )
+            .child(self.scope_button(cx))
             .child(
                 div()
                     .flex()

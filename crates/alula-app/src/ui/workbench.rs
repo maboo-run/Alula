@@ -279,6 +279,21 @@ impl Workspace {
             .min_w_0()
             .items_center()
             .gap_1()
+            .when(self.projects.is_empty() && !self.ssh.is_empty(), |d| {
+                d.child(
+                    tabs::strip_tab(("local-workspace", 0), self.active_ssh.is_none(), cx)
+                        .debug_selector(|| "ssh-local".into())
+                        .px_2()
+                        .child(tr("本地工作区"))
+                        .tooltip(|w, cx| {
+                            gpui_component::tooltip::Tooltip::new(tr(
+                                "返回本地，保留远程会话和草稿",
+                            ))
+                            .build(w, cx)
+                        })
+                        .on_click(cx.listener(|s, _, w, cx| s.show_local_project(w, cx))),
+                )
+            })
             .child(
                 div()
                     .id("project-tabs")
@@ -287,8 +302,11 @@ impl Workspace {
                     .flex()
                     .gap_1()
                     .min_w_0()
+                    .when(!self.ssh.is_empty() && !self.projects.is_empty(), |d| {
+                        d.min_w(px(100.))
+                    })
                     .children(self.projects.iter().enumerate().map(|(i, path)| {
-                        let active = self.root.as_ref() == Some(path);
+                        let active = self.active_ssh.is_none() && self.root.as_ref() == Some(path);
                         let tab = tabs::strip_tab(("project", i), active, cx);
                         let p = path.clone();
                         let name = path.file_name().unwrap_or_default();
@@ -371,6 +389,8 @@ impl Workspace {
                             .into_any_element()
                     })),
             )
+            // Keep the shared add button outside both scrolling strips.
+            .when(!self.ssh.is_empty(), |d| d.child(self.ssh_project_tabs(cx)))
             .child(
                 gpui_component::popover::Popover::new("recent-projects")
                     .trigger(
@@ -379,7 +399,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::Plus)
-                            .tooltip(tr("打开最近项目、文件夹或文件")),
+                            .tooltip(tr("打开项目、文件或 SSH 主机")),
                     )
                     .open(self.overlay == Overlay::Projects)
                     .on_open_change(cx.listener(|s, open: &bool, w, cx| {
@@ -414,24 +434,98 @@ impl Workspace {
             )
             .into_any_element()
     }
+    fn ssh_project_tabs(&self, cx: &Context<Self>) -> impl IntoElement {
+        let labels: Vec<_> = self.ssh.iter().map(|b| b.read(cx).tab_label()).collect();
+        let mut ordinals = HashMap::new();
+        div()
+            .id("ssh-project-tabs")
+            .overflow_x_scroll()
+            .track_scroll(&self.ssh_tabs_scroll)
+            .flex()
+            .gap_1()
+            .min_w(px(if self.ssh.len() > 1 { 204. } else { 90. }))
+            .children(self.ssh.iter().enumerate().map(|(i, browser)| {
+                let active = self.active_ssh == Some(i);
+                let id = browser.entity_id();
+                let key = id.as_u64() as usize;
+                let label = &labels[i];
+                let number = ordinals.entry(label).or_insert(0usize);
+                *number += 1;
+                let suffix = (*number > 1).then(|| format!(" ({number})"));
+                let login = !active && browser.read(cx).waiting_for_login();
+                let mut tip = format!("{}{}", label, suffix.as_deref().unwrap_or_default());
+                if login {
+                    tip.push_str(" · ");
+                    tip.push_str(tr("SSH 身份验证"));
+                }
+                tabs::strip_tab(("ssh-project", key), active, cx)
+                    .debug_selector(|| format!("ssh-project-tab-{i}"))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .child(
+                                ssh_host_icon()
+                                    .small()
+                                    .when(login, |d| d.text_color(cx.theme().warning)),
+                            )
+                            .child(
+                                div()
+                                    .when(active, |d| {
+                                        d.debug_selector(|| format!("ssh-active-label-{i}"))
+                                    })
+                                    .max_w(px(116.))
+                                    .truncate()
+                                    .child(label.clone()),
+                            )
+                            .children(suffix),
+                    )
+                    .tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| s.select_ssh(id, w, cx)))
+                    .child(
+                        Button::new(("close-ssh-project", key))
+                            .debug_selector(|| format!("close-ssh-project-{i}"))
+                            .icon(IconName::Close)
+                            .ghost()
+                            .xsmall()
+                            .tooltip(tr("关闭 SSH 标签"))
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                cx.stop_propagation();
+                                s.close_ssh_project(id, w, cx)
+                            })),
+                    )
+            }))
+    }
+
     pub(super) fn show_overlay(
         &mut self,
         overlay: Overlay,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if overlay == Overlay::Projects && self.active_ssh.is_some() {
+            if !self.ssh_modal_active(cx) {
+                self.overlay = Overlay::Projects;
+                self.focus.focus(w);
+                cx.notify();
+            }
+            return;
+        }
+        // Opening the picker does not change the local project. SSH leaves
+        // it in place; request_project guards actual local project switches.
         if self.dialog != Dialog::None
-            || (overlay != Overlay::QuickOpen
+            || (!matches!(overlay, Overlay::QuickOpen | Overlay::Projects)
                 && self.unsaved_edits(cx)
                 && (!matches!(overlay, Overlay::Search | Overlay::Compare)
                     || self.editing_conflict))
         {
-            if overlay == Overlay::Projects && self.dialog == Dialog::None {
-                self.warn_switch(tr("切换项目"), cx);
-            } else {
-                self.status = tr("请先保存或取消当前编辑").into();
-                cx.notify();
-            }
+            self.status = tr("请先保存或取消当前编辑").into();
+            cx.notify();
             return;
         }
         if self.page == Page::Settings && overlay != Overlay::Projects {
@@ -499,6 +593,19 @@ impl Workspace {
     }
 
     pub(super) fn close_overlay(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay == Overlay::Projects {
+            if let Some(browser) = self.current_ssh() {
+                browser.update(cx, |b, cx| b.focus_current(w, cx));
+            } else if self.page == Page::Code && self.tools.editing {
+                // activate_ssh takes this focus handle to restore on return.
+                self.reader.read(cx).focus_handle(cx).focus(w);
+            } else {
+                self.focus.focus(w);
+            }
+            self.overlay = Overlay::None;
+            cx.notify();
+            return;
+        }
         if self.cancel_navigation(cx) {
             return;
         }

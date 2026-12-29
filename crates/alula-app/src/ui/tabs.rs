@@ -59,6 +59,7 @@ pub(super) fn strip_tab(id: (&'static str, usize), active: bool, cx: &App) -> St
 }
 
 fn tab_button(id: (&'static str, usize), active: bool, vertical: bool, cx: &App) -> Stateful<Div> {
+    let project = matches!(id.0, "project" | "ssh-project" | "local-workspace");
     div()
         .debug_selector(|| format!("{}-{}", id.0, id.1))
         .id(id)
@@ -70,10 +71,10 @@ fn tab_button(id: (&'static str, usize), active: bool, vertical: bool, cx: &App)
         .px_1()
         .text_sm()
         .cursor_pointer()
-        .when(active && id.0 == "project", |d| {
+        .when(active && project, |d| {
             d.bg(cx.theme().primary.opacity(0.13))
         })
-        .when(active && id.0 != "project", |d| {
+        .when(active && !project, |d| {
             d.relative()
                 .bg(cx.theme().tab_active)
                 .text_color(cx.theme().tab_active_foreground)
@@ -114,12 +115,27 @@ pub(super) struct Titles {
     labels: Vec<String>,
 }
 impl Titles {
-    fn for_paths(&mut self, paths: &[PathBuf]) -> &[String] {
-        if self.paths != paths {
-            self.labels = paths.iter().map(|p| tab_title(p, paths)).collect();
-            self.paths = paths.to_vec();
+    pub(super) fn for_paths<'a>(
+        &mut self,
+        paths: impl Iterator<Item = &'a Path> + Clone,
+    ) -> &[String] {
+        if !self.paths.iter().map(PathBuf::as_path).eq(paths.clone()) {
+            self.paths = paths.map(Path::to_owned).collect();
+            self.labels = self
+                .paths
+                .iter()
+                .map(|p| tab_title(p, &self.paths))
+                .collect();
         }
         &self.labels
+    }
+}
+
+pub(super) fn display_title(title: &str, full: bool) -> String {
+    if full {
+        title.to_owned()
+    } else {
+        filename(title, 52)
     }
 }
 
@@ -339,7 +355,7 @@ impl Workspace {
     pub(super) fn file_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let tabs = &self.reading.tabs;
         let mut titles = self.tab_titles.borrow_mut();
-        let titles = titles.for_paths(tabs.paths());
+        let titles = titles.for_paths(tabs.paths().iter().map(PathBuf::as_path));
         let right = self.settings.right_tabs;
         let wrap = !right && self.settings.wrap_tabs && !self.editing_conflict;
         let scroll_y = right || wrap;
@@ -432,11 +448,7 @@ impl Workspace {
                                         .when(!right && !self.settings.full_tab_names, |d| {
                                             d.max_w(px(390.)).truncate()
                                         })
-                                        .child(if self.settings.full_tab_names {
-                                            title.clone()
-                                        } else {
-                                            filename(title, 52)
-                                        }),
+                                        .child(display_title(title, self.settings.full_tab_names)),
                                 )
                                 .when(dirty, |d| {
                                     d.child(

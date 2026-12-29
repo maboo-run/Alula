@@ -23,14 +23,7 @@ impl Picker {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, (_, name))| {
-                let label = if q.starts_with("refs/") {
-                    name.as_str()
-                } else {
-                    branches::short(name)
-                };
-                q.is_empty() || label.to_lowercase().contains(&q)
-            })
+            .filter(|(_, (_, name))| branches::matches_ref(name, &q))
             .map(|(i, _)| i)
             .collect();
         // Available local branches are sorted ahead of occupied ones.

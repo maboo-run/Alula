@@ -1072,53 +1072,57 @@ impl Workspace {
                 .on_click(cx.listener(|s, _, w, cx| s.toggle_lock(w, cx)))
                 .into_any_element();
         }
-        let ink = if editing {
-            cx.theme().primary
-        } else {
-            cx.theme().foreground
-        };
-        content::state_button("source-lock", editing, cx)
-            .small()
-            .w(px(24.))
-            .px_0()
-            .tooltip(tip)
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |b, _, w, cx| {
-                        let rect = |x: f32, y: f32, width: f32, height: f32| {
-                            Bounds::new(b.origin + point(px(x), px(y)), size(px(width), px(height)))
-                        };
-                        w.paint_quad(quad(
-                            rect(if editing { 7. } else { 4.5 }, 1., 7., 10.),
-                            px(3.5),
-                            gpui::transparent_black(),
-                            px(1.35),
-                            ink,
-                            BorderStyle::Solid,
-                        ));
-                        if editing {
-                            w.paint_quad(fill(
-                                rect(12., 5., 3., 5.),
-                                cx.theme().background.blend(ink.opacity(0.14)),
-                            ));
-                        }
-                        w.paint_quad(quad(
-                            rect(2., 7., 12., 8.),
-                            px(2.),
-                            gpui::transparent_black(),
-                            px(1.35),
-                            ink,
-                            BorderStyle::Solid,
-                        ));
-                        w.paint_quad(fill(rect(7.25, 9.5, 1.5, 3.), ink));
-                    },
-                )
-                .size(px(16.)),
-            )
+        editor_lock_button("source-lock", editing, tip, cx)
             .on_click(cx.listener(|s, _, w, cx| s.toggle_lock(w, cx)))
             .into_any_element()
     }
+}
+
+pub(super) fn editor_lock_button(id: &'static str, editing: bool, tip: String, cx: &App) -> Button {
+    let ink = if editing {
+        cx.theme().primary
+    } else {
+        cx.theme().foreground
+    };
+    content::state_button(id, editing, cx)
+        .small()
+        .w(px(24.))
+        .px_0()
+        .tooltip(tip)
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |b, _, w, cx| {
+                    let rect = |x: f32, y: f32, width: f32, height: f32| {
+                        Bounds::new(b.origin + point(px(x), px(y)), size(px(width), px(height)))
+                    };
+                    w.paint_quad(quad(
+                        rect(if editing { 7. } else { 4.5 }, 1., 7., 10.),
+                        px(3.5),
+                        gpui::transparent_black(),
+                        px(1.35),
+                        ink,
+                        BorderStyle::Solid,
+                    ));
+                    if editing {
+                        w.paint_quad(fill(
+                            rect(12., 5., 3., 5.),
+                            cx.theme().background.blend(ink.opacity(0.14)),
+                        ));
+                    }
+                    w.paint_quad(quad(
+                        rect(2., 7., 12., 8.),
+                        px(2.),
+                        gpui::transparent_black(),
+                        px(1.35),
+                        ink,
+                        BorderStyle::Solid,
+                    ));
+                    w.paint_quad(fill(rect(7.25, 9.5, 1.5, 3.), ink));
+                },
+            )
+            .size(px(16.)),
+        )
 }
 #[cfg(test)]
 mod tests {

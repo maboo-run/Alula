@@ -20,6 +20,14 @@ struct Drag {
     moved: bool,
 }
 impl Drag {
+    fn section(self) -> usize {
+        if self.stash {
+            2
+        } else {
+            usize::from(self.outline)
+        }
+    }
+
     fn target(&mut self, y: f32) -> Option<f32> {
         let distance = self.origin - y;
         self.moved |= distance.abs() >= 5.;
@@ -41,6 +49,7 @@ pub(super) struct Drawers {
     // still navigate to their own destinations.
     pub git_return: Option<Page>,
     pub stash_scroll: UniformListScrollHandle,
+    pub stash_files_scroll: UniformListScrollHandle,
     pub history_scroll: UniformListScrollHandle,
     pub outline_scroll: UniformListScrollHandle,
     pub outline_filter: SharedString,
@@ -65,8 +74,9 @@ pub(super) struct Drawers {
     pub stash_path: Option<PathBuf>,
     pub saved_commit: Option<String>,
     pub history_error: bool,
-    motion: [Transition; 2],
-    fractions: [f32; 2],
+    motion: [Transition; 3],
+    targets: [bool; 3],
+    fractions: [f32; 3],
     last: Instant,
     drag: Option<Drag>,
     rendered: Rc<Cell<f32>>,
@@ -81,6 +91,7 @@ impl Default for Drawers {
             resume: None,
             git_return: None,
             stash_scroll: Default::default(),
+            stash_files_scroll: Default::default(),
             history_scroll: Default::default(),
             outline_scroll: Default::default(),
             outline_filter: Default::default(),
@@ -103,8 +114,9 @@ impl Default for Drawers {
             stash_path: None,
             saved_commit: None,
             history_error: false,
-            motion: [Transition::new(false, 185.), Transition::new(false, 185.)],
-            fractions: [0., 0.],
+            motion: std::array::from_fn(|_| Transition::new(false, 185.)),
+            targets: [false; 3],
+            fractions: [0.; 3],
             last: Instant::now(),
             drag: None,
             rendered: Default::default(),
@@ -129,16 +141,34 @@ impl Drawers {
         self.pane_height > 0. && self.pane_height - BAR - height < 300.
     }
 
-    pub fn frame(&mut self, history: bool, outline: bool, reduced: bool, w: &Window) {
-        let dt = self.last.elapsed().as_secs_f64() * 1000.;
-        self.last = Instant::now();
-        for (i, open) in [history, outline].into_iter().enumerate() {
+    pub fn frame(
+        &mut self,
+        history: bool,
+        settings: &Settings,
+        reduced: bool,
+        w: &Window,
+        cx: &App,
+    ) {
+        let now = cx.background_executor().now();
+        let dt = now.saturating_duration_since(self.last).as_secs_f64() * 1000.;
+        self.last = now;
+        let targets = [history, settings.outline_open, settings.stash_open];
+        let dragging = self.drag.filter(|d| d.moved).map(|d| d.section());
+        for (i, open) in targets.into_iter().enumerate() {
+            // Start (or reverse) at the last painted position. Time spent idle
+            // before clicking the header does not belong to the animation.
+            let elapsed = if self.targets[i] == open {
+                dt.min(35.)
+            } else {
+                0.
+            };
             let m = &mut self.motion[i];
-            self.fractions[i] = m.advance(open, dt.min(35.), reduced);
+            self.fractions[i] = m.advance(open, elapsed, reduced || dragging == Some(i));
             if m.running() {
                 w.request_animation_frame()
             }
         }
+        self.targets = targets;
     }
     pub fn filter_outline(&mut self, query: &str) {
         self.pending_symbol = None;
@@ -316,7 +346,7 @@ impl Workspace {
         }
         let page = match self.drawers.git_return {
             Some(Page::History) => Page::History,
-            Some(Page::Stashes) => Page::Stashes,
+            Some(Page::Stashes) if self.settings.stash_open => Page::Stashes,
             Some(Page::Compare) if self.has_compare_base(&self.comparison.base) => Page::Compare,
             _ => Page::Changes,
         };
@@ -620,6 +650,12 @@ impl Workspace {
     }
     fn toggle_section(&mut self, drag: Drag, open: bool, cx: &mut Context<Self>) {
         if drag.stash {
+            if !open {
+                self.reveal_stash = false;
+                if self.page == Page::Stashes {
+                    self.nav(Page::Changes, cx);
+                }
+            }
             self.settings.stash_open = open;
             self.save_settings();
             cx.notify();
@@ -628,45 +664,47 @@ impl Workspace {
         }
     }
 
-    // Both headers stay visible. Reserve the filters and at least one file
-    // row before sharing the remaining space between the two lists.
-    fn git_heights(&self) -> (f32, f32) {
+    // Keep both headers visible. Interpolate between the solo and shared
+    // layouts so opening one list never jumps the other to its final height.
+    fn git_heights(&self, history: f32, stash: f32) -> (f32, f32) {
         let pane = self.drawers.pane_height;
-        let mut limit = self.drawers.height_limit(false);
-        if self.settings.stash_open && pane > 0. {
-            // Leave space for the selected entry and several files on taller screens.
-            limit = limit.min(pane - (pane * 0.36).clamp(149., 320.));
-        }
-        let available = (limit - 2. * BAR).max(0.);
-        let reserve = if self.history_visible() {
-            available.min(100.)
+        let available = (self.drawers.height_limit(false) - 2. * BAR).max(0.);
+        let shared = if pane > 0. {
+            let files = (pane * 0.36).clamp(149., 320.);
+            available.min((pane - files - 2. * BAR).max(0.))
         } else {
-            0.
+            available
         };
-        let stash = if self.settings.stash_open {
-            self.settings
-                .stash_height
-                .clamp(48., 3000.)
-                .min((available - reserve).max(available * 0.35))
-        } else {
-            0.
-        };
+        let history_height = self.settings.history_height.max(MIN_HISTORY);
+        let stash_height = self.settings.stash_height.clamp(48., 3000.).min(shared);
+        let both_stash = stash_height.min((shared - 100.).max(shared * 0.35));
+        let both_history = history_height.min(shared - both_stash);
         (
-            self.settings
-                .history_height
-                .max(MIN_HISTORY)
-                .min(available - stash),
-            stash,
+            history * ((1. - stash) * history_height.min(available) + stash * both_history),
+            stash * ((1. - history) * stash_height + history * both_stash),
         )
+    }
+
+    fn rendered_git_heights(&self) -> (f32, f32) {
+        let [history, _, stash] = self.drawers.fractions;
+        self.git_heights(history, stash)
     }
 
     pub(super) fn compact_git(&self) -> bool {
         if !self.history_visible() && !self.settings.stash_open {
             return false;
         }
-        let (h, s) = self.git_heights();
-        self.drawers
-            .compact_history(s + if self.history_visible() { h } else { 0. })
+        let (h, s) = self.git_heights(
+            f32::from(self.history_visible()),
+            f32::from(self.settings.stash_open),
+        );
+        self.drawers.compact_history(h + s)
+    }
+
+    pub(super) fn compact_git_layout(&self) -> bool {
+        // A collapse may still be using the space needed by the commit box.
+        let (h, s) = self.rendered_git_heights();
+        self.compact_git() || (h + s > 0. && self.drawers.compact_history(h + s))
     }
     pub(super) fn drag_drawer(&mut self, y: Pixels, release: bool, cx: &mut Context<Self>) {
         let Some(mut drag) = self.drawers.drag else {
@@ -705,6 +743,7 @@ impl Workspace {
     }
     pub(super) fn drawer(&self, stash: bool, cx: &mut Context<Self>) -> AnyElement {
         let outline = self.page == Page::Code;
+        let [_, outline_fraction, _] = self.drawers.fractions;
         let rendered = if stash {
             self.drawers.stash_rendered.clone()
         } else {
@@ -714,21 +753,25 @@ impl Workspace {
             (
                 tr("文件大纲"),
                 self.settings.outline_open,
-                self.settings.outline_height,
+                self.settings
+                    .outline_height
+                    .clamp(100., 3000.)
+                    .min(self.drawers.height_limit(true) - BAR)
+                    * outline_fraction,
                 self.drawers.outline.len(),
             )
         } else if stash {
             (
                 tr("贮藏"),
                 self.settings.stash_open,
-                self.git_heights().1,
+                self.rendered_git_heights().1,
                 self.snapshot.as_ref().map_or(0, |s| s.stashes.len()),
             )
         } else {
             (
                 tr("提交历史"),
                 self.history_visible(),
-                self.git_heights().0,
+                self.rendered_git_heights().0,
                 self.history.len(),
             )
         };
@@ -739,11 +782,6 @@ impl Workspace {
         if self.drawers.outline_truncated {
             outline_count.push_str(tr("+ · 已达上限"));
         }
-        let fraction = if stash {
-            f32::from(open)
-        } else {
-            self.drawers.fractions[usize::from(outline)]
-        };
         let extra = if !outline && self.history_more {
             "+"
         } else {
@@ -761,11 +799,7 @@ impl Workspace {
             .overflow_hidden()
             .relative()
             .max_h(relative(if outline { 0.68 } else { 0.82 }))
-            .h(px(BAR
-                + height
-                    .clamp(if outline { 100. } else { 0. }, 3000.)
-                    .min(self.drawers.height_limit(outline) - BAR)
-                    * fraction))
+            .h(px(BAR + height))
             .child(
                 canvas(
                     move |rect, _, _| rendered.set((f32::from(rect.size.height) - BAR).max(0.)),
@@ -889,12 +923,10 @@ impl Workspace {
                                 outline,
                                 stash,
                                 origin: e.position.y.into(),
-                                height: if open && stash {
+                                height: if stash {
                                     s.drawers.stash_rendered.get()
-                                } else if open {
-                                    s.drawers.rendered.get()
                                 } else {
-                                    0.
+                                    s.drawers.rendered.get()
                                 },
                                 opened: open,
                                 moved: false,
@@ -902,10 +934,13 @@ impl Workspace {
                         }),
                     ),
             )
-            .when(fraction > 0., |d| {
+            .when(height > 0., |d| {
                 let content = div().flex().flex_col().flex_1().min_h_0().overflow_hidden();
                 d.child(if stash {
-                    content.child(self.stash_rows(cx))
+                    content
+                        .relative()
+                        .child(self.stash_rows(cx))
+                        .when(!open, |d| d.child(div().absolute().inset_0().occlude()))
                 } else if outline {
                     content
                         .when(

@@ -54,3 +54,20 @@ opt-level = "s"
 # Keep the editor widgets and completion menu on the application's size profile.
 [profile.release.package.gpui-component]
 opt-level = "s"
+
+# Keep the updater and formula renderer compact without changing the
+# optimization level of the text and graphics engines.
+[profile.release.package.zed-reqwest]
+opt-level = "s"
+
+[profile.release.package.hyper]
+opt-level = "s"
+
+[profile.release.package.rustls]
+opt-level = "s"
+
+[profile.release.package.tokio]
+opt-level = "s"
+
+[profile.release.package.mathra]
+opt-level = "s"

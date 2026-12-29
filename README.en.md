@@ -53,6 +53,7 @@ Alula follows your system language by default. Switch between English and Simpli
 - **Project switching** — Each project remembers its open tabs, scroll positions, folded code, and place in a Git review.
 - **Draft protection** — Source files open in read-only mode. If another tool changes a file while you edit it, Alula pauses autosave and keeps your draft so you can compare it with the version on disk.
 - **Integrated terminal** — Run commands in your current project and keep multiple terminal sessions open.
+- **Remote files over SSH** — Open multiple SSH sessions alongside local projects. Choose hosts from your SSH config or add new ones, browse folders, and transfer files over SFTP. Existing files open read-only. Unlock a text file when you want to edit it.
 - **Markdown editing** — Edit formatted Markdown directly or preview it alongside the source. Edit tables in place, render Mermaid diagrams and math locally, and export to HTML or PDF.
 
 ![Edit Markdown on the left and preview a Mermaid diagram of webhook retries and a policy table on the right](docs/images/markdown-split.png)
