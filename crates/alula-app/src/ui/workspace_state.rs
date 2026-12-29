@@ -30,7 +30,7 @@ impl Workspace {
         let project = SavedProject {
             pinned: self.pinned_projects.contains(root),
             view: match page {
-                Page::Changes => SavedView::Changes,
+                Page::Changes | Page::Stashes => SavedView::Changes,
                 Page::History => SavedView::History,
                 Page::Compare => SavedView::Compare,
                 _ => SavedView::Files,
@@ -132,6 +132,9 @@ impl Workspace {
             Page::Changes => {
                 self.staged = saved.staged;
                 self.selected = saved.change.clone().filter(|p| crate::tabs::local_path(p));
+                if self.settings.history_open {
+                    self.open_drawer(false, true, cx);
+                }
                 self.select_change(cx);
             }
             Page::History => {

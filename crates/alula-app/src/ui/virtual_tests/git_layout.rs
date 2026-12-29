@@ -221,3 +221,254 @@ fn git_history_sidebar_fits_merge_details_search_and_rows(cx: &mut TestAppContex
     assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
     assert_eq!(git(&root, &["status", "--porcelain"]), status);
 }
+
+#[gpui::test]
+fn stash_sidebar_preview_and_actions_follow_distinct_ids(cx: &mut TestAppContext) {
+    let repo = repository();
+    let root = repo.path().canonicalize().unwrap();
+    fs::write(root.join("c.txt"), "untracked\n").unwrap();
+    git(&root, &["stash", "push", "-u", "-m", "preview"]);
+    fs::write(root.join("other"), "restore me").unwrap();
+    git(&root, &["stash", "push", "-u", "-m", "action"]);
+    let (view, win) = workspace(cx);
+    win.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.settings.reduced_motion = true;
+            s.open(root.clone(), cx)
+        })
+    });
+    poll_until(&view, win, |s| s.snapshot.is_some() && !s.busy);
+    click(win, "git");
+    click(win, "drawer");
+    poll_until(&view, win, |s| !s.history.is_empty());
+    click(win, "stash-drawer");
+    assert!(
+        win.debug_bounds("drawer").unwrap().bottom()
+            < win.debug_bounds("stash-drawer").unwrap().top()
+    );
+    click(win, "stash-preview-1");
+    poll_until(&view, win, |s| {
+        s.page == Page::Stashes && s.compared_files.len() == 2 && s.content_loaded
+    });
+    click(win, "file-1");
+    poll_until(&view, win, |s| {
+        s.selected.as_deref() == Some(Path::new("c.txt")) && s.content_loaded
+    });
+    let preview = win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.history_visible() && s.review_readonly());
+        s.selected_stash.clone()
+    });
+    click(win, "stash-restore-0");
+    assert!(win.debug_bounds("stash-pop").is_some());
+    fs::write(root.join("new"), "new").unwrap();
+    git(&root, &["stash", "push", "-u", "-m", "insert"]);
+    click(win, "confirm-stash");
+    poll_until(&view, win, |s| {
+        !s.busy && s.snapshot.as_ref().unwrap().stashes.len() == 3
+    });
+    assert_eq!(fs::read(root.join("other")).unwrap(), b"restore me");
+    assert!(!root.join("new").exists());
+    click(win, "stash-delete-1");
+    assert!(win.debug_bounds("stash-delete-title").is_some());
+    click(win, "cancel-stash");
+    click(win, "stash-delete-1");
+    click(win, "confirm-stash");
+    poll_until(&view, win, |s| {
+        !s.busy && s.snapshot.as_ref().unwrap().stashes.len() == 2
+    });
+    assert!(root.join("other").exists());
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.selected_stash, preview);
+        assert_eq!(s.selected.as_deref(), Some(Path::new("c.txt")));
+    });
+    click(win, "stash-restore-0");
+    click(win, "stash-pop");
+    click(win, "confirm-stash");
+    poll_until(&view, win, |s| {
+        !s.busy && s.snapshot.as_ref().unwrap().stashes.len() == 1
+    });
+    assert!(root.join("new").exists());
+    click(win, "stash-delete-0");
+    click(win, "confirm-stash");
+    poll_until(&view, win, |s| {
+        !s.busy && s.selected_stash.is_none() && s.selected.is_none()
+    });
+    assert!(win.debug_bounds("stash-empty").is_some());
+    click(win, "new-stash");
+    win.simulate_input("fresh");
+    click(win, "submit-dialog");
+    poll_until(&view, win, |s| {
+        !s.busy && s.page == Page::Stashes && s.compared_files.len() == 2 && s.content_loaded
+    });
+    click(win, "history-0");
+    poll_until(&view, win, |s| s.page == Page::History && s.content_loaded);
+    click(win, "stash-drawer");
+    win.update(|_, cx| assert!(!view.read(cx).settings.stash_open));
+    assert!(win.debug_bounds("history-0").is_some());
+}
+
+#[gpui::test]
+fn stash_height_navigation_and_project_isolation(cx: &mut TestAppContext) {
+    let repo = repository();
+    let root = repo.path().canonicalize().unwrap();
+    let other = repository();
+    let other_root = other.path().canonicalize().unwrap();
+    fs::write(root.join("z.txt"), "only here").unwrap();
+    git(&root, &["stash", "push", "-u", "-m", "first"]);
+    let (view, win) = workspace(cx);
+    win.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.settings.reduced_motion = true;
+            s.open(root.clone(), cx)
+        })
+    });
+    poll_until(&view, win, |s| s.snapshot.is_some() && !s.busy);
+    click(win, "git");
+    click(win, "stash-drawer");
+    let initial = win.debug_bounds("stash-drawer").unwrap().center();
+    let moved = initial - point(px(0.), px(80.));
+    let m = Modifiers::default();
+    win.simulate_mouse_down(initial, MouseButton::Left, m);
+    win.simulate_mouse_move(moved, Some(MouseButton::Left), m);
+    win.simulate_mouse_up(moved, MouseButton::Left, m);
+    win.run_until_parked();
+    click(win, "stash-drawer");
+    click(win, "stash-drawer");
+    assert!((win.debug_bounds("stash-drawer").unwrap().center().y - moved.y).abs() < px(2.));
+    click(win, "drawer");
+    win.simulate_resize(size(px(1000.), px(640.)));
+    win.run_until_parked();
+    click(win, "stash-preview-0");
+    poll_until(&view, win, |s| s.page == Page::Stashes && s.content_loaded);
+    assert!(
+        win.debug_bounds("file-1").unwrap().bottom() <= win.debug_bounds("drawer").unwrap().top()
+    );
+    click(win, "file-1");
+    poll_until(&view, win, |s| {
+        s.content_loaded && s.selected.as_deref() == Some(Path::new("z.txt"))
+    });
+    click(win, "code");
+    click(win, "git");
+    poll_until(&view, win, |s| {
+        s.page == Page::Stashes
+            && s.content_loaded
+            && s.selected.as_deref() == Some(Path::new("z.txt"))
+    });
+    click(win, "refresh-stash");
+    poll_until(&view, win, |s| !s.busy);
+    win.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            s.load_project(other_root.clone(), true, Some(w), cx)
+        })
+    });
+    poll_until(&view, win, |s| s.snapshot.is_some() && !s.busy);
+    click(win, "git");
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.selected_stash.is_none() && s.compared_files.is_empty() && s.settings.stash_open);
+        assert!(s.snapshot.as_ref().unwrap().stashes.is_empty());
+    });
+    win.update(|w, cx| view.update(cx, |s, cx| s.load_project(root.clone(), true, Some(w), cx)));
+    poll_until(&view, win, |s| {
+        s.page == Page::Stashes
+            && s.content_loaded
+            && s.selected.as_deref() == Some(Path::new("z.txt"))
+    });
+}
+
+#[gpui::test]
+fn stash_index_preview_noop_and_settings_refresh(cx: &mut TestAppContext) {
+    let repo = repository();
+    let root = repo.path().canonicalize().unwrap();
+    git(&root, &["add", "b.txt"]);
+    git(
+        &root,
+        &["restore", "--worktree", "--source=HEAD", "--", "b.txt"],
+    );
+    git(&root, &["stash", "push", "-u", "-m", "index only"]);
+    fs::write(root.join("other"), "next preview").unwrap();
+    git(&root, &["stash", "push", "-u", "-m", "other"]);
+    fs::write(root.join("draft"), "withdraw").unwrap();
+    let (view, win) = workspace(cx);
+    win.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.settings.reduced_motion = true;
+            s.open(root.clone(), cx)
+        })
+    });
+    poll_until(&view, win, |s| s.snapshot.is_some() && !s.busy);
+    click(win, "git");
+    click(win, "stash-drawer");
+    click(win, "stash-preview-1");
+    poll_until(&view, win, |s| s.page == Page::Stashes && s.content_loaded);
+    let original = win.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.compared_files, [Path::new("b.txt")]);
+        assert!(s.content.starts_with("local\n") && !s.old_text.starts_with("local\n"));
+        assert!(s.review_readonly());
+        s.selected_stash.clone()
+    });
+    click(win, "new-stash");
+    fs::remove_file(root.join("draft")).unwrap();
+    click(win, "submit-dialog");
+    poll_until(&view, win, |s| {
+        !s.busy && s.snapshot.as_ref().unwrap().changes.is_empty()
+    });
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.selected_stash, original);
+        assert_eq!(s.snapshot.as_ref().unwrap().stashes.len(), 2);
+        assert_eq!(s.selected.as_deref(), Some(Path::new("b.txt")));
+        assert!(s.log.last().unwrap().contains("未创建新贮藏"));
+    });
+    for remaining in [1, 0] {
+        click(win, "settings");
+        git(
+            &root,
+            &[
+                "stash",
+                "drop",
+                if remaining == 1 {
+                    "stash@{1}"
+                } else {
+                    "stash@{0}"
+                },
+            ],
+        );
+        win.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                assert!(s.page == Page::Settings);
+                s.read_snapshot(true, cx);
+            })
+        });
+        poll_until(&view, win, |s| {
+            s.snapshot.as_ref().unwrap().stashes.len() == remaining
+        });
+        win.simulate_keystrokes("escape");
+        poll_until(&view, win, |s| {
+            s.page == Page::Stashes && !s.comparison.loading && (remaining == 0 || s.content_loaded)
+        });
+        win.update(|_, cx| {
+            let s = view.read(cx);
+            if remaining == 1 {
+                assert_eq!(
+                    s.selected_stash.as_ref(),
+                    Some(&s.snapshot.as_ref().unwrap().stashes[0].id)
+                );
+                assert_eq!(s.compared_files, [Path::new("other")]);
+                assert_eq!(s.selected.as_deref(), Some(Path::new("other")));
+                assert_eq!(s.content, "next preview");
+            } else {
+                assert!(s.selected_stash.is_none() && s.selected.is_none());
+                assert!(
+                    s.compared_files.is_empty()
+                        && s.comparison.tree.is_empty()
+                        && !s.content_loaded
+                        && s.content.is_empty()
+                );
+            }
+        });
+    }
+}

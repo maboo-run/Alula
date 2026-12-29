@@ -55,6 +55,7 @@ mod quick_open;
 mod sdk;
 mod search;
 mod settings;
+mod stashes;
 mod tabs;
 mod workbench;
 mod workspace_state;
@@ -151,6 +152,7 @@ enum Dialog {
     CommitFile,
     Branch,
     Stash,
+    ConfirmStash,
     GoLine,
     None,
 }
@@ -171,6 +173,7 @@ struct FileContent {
 enum OperationKind {
     Worktree(Option<PathBuf>),
     Standard,
+    SaveStash,
     SaveMerge,
     Push(u64),
     CommitDialog(Dialog),
@@ -202,7 +205,7 @@ enum Response {
         anyhow::Result<navigation::Target>,
     ),
     BranchLocation(u64, u64, String, anyhow::Result<Option<PathBuf>>),
-    Worktrees(u64, u64, anyhow::Result<Vec<alula_core::Worktree>>),
+    Worktrees(u64, u64, anyhow::Result<worktrees::Report>),
     SnippetColors(RequestKey, u64, Vec<Vec<alula_code::Highlight>>),
     Navigation {
         key: RequestKey,
@@ -241,7 +244,7 @@ enum Response {
     Blame(RequestKey, u64, anyhow::Result<gutter::AttributionRows>),
     Indexed(u64, u64, bool, anyhow::Result<usize>),
     Files(u64, u64, Page, anyhow::Result<comparison::Listing>),
-    StashFiles(u64, String, anyhow::Result<Vec<PathBuf>>),
+    StashFiles(u64, u64, String, anyhow::Result<Vec<PathBuf>>),
     Conflict(RequestKey, anyhow::Result<alula_core::ConflictVersions>),
 }
 #[derive(Clone)]
@@ -287,6 +290,7 @@ pub struct Workspace {
     quick: quick_open::Picker,
     changes_filter: Entity<InputState>,
     review_filter: Entity<InputState>,
+    stash_filter: Entity<InputState>,
     composer: Entity<InputState>,
     sidebar_review: git_sidebar::Review,
     review_scroll: UniformListScrollHandle,
@@ -416,6 +420,7 @@ pub struct Workspace {
     pinned_projects: BTreeSet<PathBuf>,
     record_on_open: bool,
     worktrees: Vec<alula_core::Worktree>,
+    tree_refs: Vec<alula_core::Reference>,
     tree_form: Option<worktrees::Form>,
     tree_error: Option<String>,
     parked: std::collections::HashMap<PathBuf, workbench::Project>,
@@ -447,6 +452,8 @@ pub struct Workspace {
     load_error: Option<String>,
     allow_close: bool,
     selected_stash: Option<String>,
+    stash_prompt: Option<stashes::Confirmation>,
+    reveal_stash: bool,
     index_ready: bool,
     indexing: bool,
     index_generation: u64,
@@ -505,6 +512,7 @@ impl Workspace {
         let filter = input("", window, cx);
         let changes_filter = input("", window, cx);
         let review_filter = input("", window, cx);
+        let stash_filter = input("", window, cx);
         let composer = cx.new(|cx| InputState::new(window, cx).multi_line(true).rows(2));
         let form = input("", window, cx);
         let reader = Self::new_reader(window, cx);
@@ -648,6 +656,13 @@ impl Workspace {
                     cx.notify();
                 }
             }),
+            cx.subscribe_in(&stash_filter, window, |s, _, event, _, cx| {
+                if s.page == Page::Stashes && matches!(event, InputEvent::Change) {
+                    s.rebuild_review_tree(cx);
+                    s.review_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&review_filter, window, |s, field, event, _, cx| {
                 // Setting the field during a project switch also emits Change.
                 // Only a new filter should scroll this project's files to the top.
@@ -724,6 +739,7 @@ impl Workspace {
             quick: quick_open::Picker::new(window, cx),
             changes_filter,
             review_filter,
+            stash_filter,
             composer,
             sidebar_review: Default::default(),
             review_scroll: UniformListScrollHandle::new(),
@@ -850,6 +866,7 @@ impl Workspace {
             pinned_projects: BTreeSet::new(),
             record_on_open: false,
             worktrees: vec![],
+            tree_refs: vec![],
             tree_form: None,
             tree_error: None,
             parked: Default::default(),
@@ -880,6 +897,8 @@ impl Workspace {
             load_error: None,
             allow_close: false,
             selected_stash: None,
+            stash_prompt: None,
+            reveal_stash: false,
             index_ready: false,
             indexing: false,
             index_generation: 0,
@@ -1050,6 +1069,7 @@ impl Workspace {
             (&self.query, tr("文件名、绝对或相对路径:行号、代码或符号…")),
             (&self.filter, tr("按文件名或路径查找")),
             (&self.changes_filter, tr("搜索文件路径")),
+            (&self.stash_filter, tr("搜索文件路径")),
             (&self.review_filter, tr("搜索文件路径")),
             (&self.file_find, tr("文件内查找")),
             (&self.number_field, tr("数值")),
@@ -1154,11 +1174,15 @@ impl Workspace {
             self.remember_working_diff();
         }
         self.remember_comparison();
-        if page != Page::History && self.history_visible() {
+        let keep_history = self.history_visible() && page == Page::Stashes;
+        if page == Page::Stashes && self.page == Page::Changes {
+            self.drawers.changes_path = self.selected.clone();
+        }
+        if page != Page::History && self.history_visible() && !keep_history {
             self.history_generation += 1;
             self.history_loading = false;
         }
-        self.drawers.browsing = false;
+        self.drawers.browsing = keep_history;
         if self.page == Page::History {
             self.remember_history();
         }
@@ -1187,12 +1211,19 @@ impl Workspace {
         }
         if matches!(
             page,
-            Page::Code | Page::Changes | Page::Compare | Page::History
+            Page::Code | Page::Changes | Page::Compare | Page::History | Page::Stashes
         ) {
             self.primary_page = page;
         }
         self.editing_conflict = false;
+        if matches!(page, Page::Stashes | Page::Changes)
+            && self.settings.history_open
+            && !keep_history
+        {
+            self.open_drawer(false, true, cx);
+        }
         match page {
+            Page::Stashes => self.resume_stash(cx),
             Page::History => {
                 self.selected = None;
                 self.unload_document();
@@ -1338,7 +1369,6 @@ impl Render for Workspace {
                 .into_any_element();
         }
         let body = match self.page {
-            Page::Stashes => self.stashes_view(cx),
             Page::Settings => self.settings_view(window, cx),
             _ => div()
                 .flex()
@@ -1428,7 +1458,7 @@ impl Render for Workspace {
                     s.show_overlay(Overlay::Branches, w, cx)
                 }),
             )
-            .on_action(cx.listener(|s, _: &ManageStashes, _, cx| s.nav(Page::Stashes, cx)))
+            .on_action(cx.listener(|s, _: &ManageStashes, _, cx| s.show_stashes(cx)))
             .on_action(cx.listener(|s, _: &NewCommit, w, cx| s.open_commit(w, cx)))
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 if e.dragging() {
@@ -1443,18 +1473,6 @@ impl Render for Workspace {
                 !self.reading_expanded || (cfg!(target_os = "macos") && !window.is_fullscreen()),
                 |d| d.child(self.toolbar(window, cx)),
             )
-            .when(self.page == Page::Stashes, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .px_3()
-                        .py_1()
-                        .child(self.return_button(cx))
-                        .child("Stash"),
-                )
-            })
             .children(self.update_notice(false, cx))
             .children(self.failure_banner(cx))
             .children(self.conflict_banner(cx))

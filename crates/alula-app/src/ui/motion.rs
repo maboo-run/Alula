@@ -195,22 +195,19 @@ impl Workspace {
         };
         let sidebar = panel(sidebar);
         let body = panel(body);
-        let stash = !transfer && self.page == Page::Stashes;
         let (motion, width) = if transfer {
             (&self.transfer_motion, self.settings.transfer_sidebar_width)
         } else {
             (&self.motion, self.settings.sidebar_width)
         };
-        let width = width.clamp(230., 480.) + if stash { 200. } else { 0. };
+        let width = width.clamp(230., 480.);
         let fraction = motion.fraction;
         if fraction == 1. && motion.visible {
             let view = cx.entity().downgrade();
-            let min = if stash { 430. } else { 230. };
-            let max = if stash { 680. } else { 480. };
+            let min = 230.;
+            let max = 480.;
             return h_resizable(if transfer {
                 "transfer-content"
-            } else if stash {
-                "stash-content"
             } else {
                 "main-content"
             })
@@ -224,8 +221,7 @@ impl Workspace {
             .on_resize(move |state, _, cx| {
                 if let Some(w) = state.read(cx).sizes().first().copied() {
                     let _ = view.update(cx, |s, cx| {
-                        let width =
-                            (f32::from(w) - if stash { 200. } else { 0. }).clamp(230., 480.);
+                        let width = f32::from(w).clamp(230., 480.);
                         if transfer {
                             s.settings.transfer_sidebar_width = width;
                         } else {

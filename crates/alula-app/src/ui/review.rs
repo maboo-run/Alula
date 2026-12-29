@@ -215,6 +215,13 @@ impl Workspace {
         self.file_cancel.cancel();
         self.session.invalidate();
         self.unload_document();
+        self.listing_generation += 1;
+        let listing = self.listing_generation;
+        self.comparison.loading = true;
+        self.comparison.error = None;
+        self.comparison.summary = None;
+        self.comparison.trees = None;
+        self.review_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.selected_stash = Some(id.clone());
         self.selected = None;
         self.compared_files.clear();
@@ -225,144 +232,9 @@ impl Workspace {
         let generation = self.repo_generation;
         std::thread::spawn(move || {
             let result = reader(CancellationToken::default()).and_then(|r| r.stash_files(&id));
-            let _ = tx.send(Response::StashFiles(generation, id, result));
+            let _ = tx.send(Response::StashFiles(generation, listing, id, result));
             let _ = wake.try_send(());
         });
         cx.notify();
-    }
-    fn stashes_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("stashes-page")
-            .flex()
-            .flex_col()
-            .size_full()
-            .p_4()
-            .gap_3()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .child(div().text_lg().child(tr("贮藏")))
-                    .child(
-                        Button::new("new-stash")
-                            .label(tr("贮藏当前修改…"))
-                            .primary()
-                            .on_click(
-                                cx.listener(|s, _, w, cx| s.show_dialog(Dialog::Stash, w, cx)),
-                            ),
-                    ),
-            )
-            .children(
-                self.snapshot
-                    .iter()
-                    .flat_map(|s| s.stashes.iter())
-                    .enumerate()
-                    .map(|(i, stash)| {
-                        let id = stash.id.clone();
-                        let preview = id.clone();
-                        let pop = id.clone();
-                        let drop_id = id.clone();
-                        div()
-                            .flex()
-                            .flex_col()
-                            .p_3()
-                            .gap_2()
-                            .rounded_md()
-                            .bg(cx.theme().muted)
-                            .child(format!("{} · {}", stash.selector, stash.message))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(
-                                        Button::new(("preview", i))
-                                            .label(tr("预览"))
-                                            .small()
-                                            .on_click(cx.listener(move |s, _, _, cx| {
-                                                s.preview_stash(preview.clone(), cx)
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new(("apply", i))
-                                            .label(tr("应用"))
-                                            .small()
-                                            .disabled(self.busy)
-                                            .on_click(cx.listener(move |s, _, _, cx| {
-                                                let id = id.clone();
-                                                s.operation(
-                                                    "Apply stash",
-                                                    move |r| r.stash_apply(&id),
-                                                    cx,
-                                                )
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new(("pop", i))
-                                            .label(tr("应用并移除"))
-                                            .small()
-                                            .disabled(self.busy)
-                                            .on_click(cx.listener(move |s, _, _, cx| {
-                                                let id = pop.clone();
-                                                s.operation(
-                                                    "Pop stash",
-                                                    move |r| r.stash_pop(&id),
-                                                    cx,
-                                                )
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new(("drop", i))
-                                            .label(tr("删除…"))
-                                            .small()
-                                            .disabled(self.busy)
-                                            .on_click(cx.listener(move |s, _, w, cx| {
-                                                let generation = s.repo_generation;
-                                                let id = drop_id.clone();
-                                                let answer = prompt::ask(
-                                                    w,
-                                                    PromptLevel::Critical,
-                                                    tr("永久删除这条贮藏？"),
-                                                    Some(&id),
-                                                    &[tr("取消"), tr("删除")],
-                                                    cx,
-                                                );
-                                                cx.spawn_in(w, async move |weak, cx| {
-                                                    if answer.await == Ok(1) {
-                                                        let _ = weak.update_in(cx, |s, _, cx| {
-                                                            if s.repo_generation == generation {
-                                                                s.operation(
-                                                                    "Delete stash",
-                                                                    move |r| r.stash_drop(&id),
-                                                                    cx,
-                                                                )
-                                                            }
-                                                        });
-                                                    }
-                                                })
-                                                .detach();
-                                            })),
-                                    ),
-                            )
-                    }),
-            )
-            .into_any_element()
-    }
-    pub(super) fn stashes_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let side = h_resizable("stash-view")
-            .child(
-                resizable_panel()
-                    .size(px(310.))
-                    .size_range(px(200.)..px(420.))
-                    .child(self.stashes_list(cx)),
-            )
-            .child(
-                resizable_panel()
-                    .size(px(220.))
-                    .size_range(px(150.)..px(340.))
-                    .child(self.file_list(cx)),
-            )
-            .into_any_element();
-        self.split(side, self.content_panel(None, cx), cx)
     }
 }

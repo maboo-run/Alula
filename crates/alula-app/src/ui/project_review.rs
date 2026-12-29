@@ -13,6 +13,7 @@ pub(super) struct GitView {
     history: Vec<Commit>,
     more: bool,
     commit: Option<String>,
+    stash: Option<String>,
     pub comparison: comparison::State,
     changes: Option<(PathBuf, FileContent, [String; 2])>,
     scroll: UniformListScrollHandle,
@@ -65,6 +66,7 @@ impl Workspace {
             history: std::mem::take(&mut self.history),
             more: self.history_more,
             commit: self.selected_commit.take(),
+            stash: self.selected_stash.take(),
             comparison,
             changes,
             scroll: std::mem::take(&mut self.review_scroll),
@@ -86,15 +88,25 @@ impl Workspace {
         self.history = view.history;
         self.history_more = view.more;
         self.selected_commit = view.commit;
+        self.selected_stash = view.stash;
         self.comparison = view.comparison;
         self.review_scroll = view.scroll;
-        if !matches!(view.page, Page::Changes | Page::History | Page::Compare) {
+        if !matches!(
+            view.page,
+            Page::Changes | Page::History | Page::Compare | Page::Stashes
+        ) {
             return false;
         }
         self.page = view.page;
         self.primary_page = view.page;
         self.reading_expanded = view.expanded;
         match view.page {
+            Page::Stashes => {
+                self.resume_stash(cx);
+                if self.drawers.browsing && self.timeline.scope.is_none() {
+                    self.load_history(false, cx);
+                }
+            }
             Page::History => {
                 if self.drawers.resume.is_none()
                     && self.timeline.scope.is_some()

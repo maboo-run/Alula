@@ -228,6 +228,7 @@ impl Workspace {
         self.changes_filter.update(cx, |s, cx| {
             s.set_value(self.sidebar_review.query.clone(), w, cx)
         });
+        search::replace_input(&self.stash_filter, "", w, cx);
         self.review_filter
             .update(cx, |s, cx| s.set_value(filter, w, cx));
         self.branch_query.update(cx, |s, cx| s.set_value("", w, cx));
@@ -479,10 +480,11 @@ impl Workspace {
         }
         cx.notify()
     }
-    fn reset_worktrees(&mut self) {
+    pub(super) fn reset_worktrees(&mut self) {
         self.tree_form = None;
         self.tree_error = None;
         self.worktrees.clear();
+        self.tree_refs.clear();
     }
 
     // Only Back and Escape follow the navigation stack. The backdrop and
@@ -780,9 +782,7 @@ impl Workspace {
             cx.notify();
             return true;
         } else if key == "escape" && self.page == Page::Changes && self.drawers.browsing {
-            self.drawers.browsing = false;
-            self.history_generation += 1;
-            self.history_loading = false;
+            self.open_drawer(false, false, cx);
             cx.notify();
             return true;
         } else if self.history_visible()

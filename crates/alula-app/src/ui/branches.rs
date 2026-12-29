@@ -282,9 +282,7 @@ impl Workspace {
             (refresh_icon().small().into_any_element(), "Fetch"),
             (icon(IconName::ArrowDown), "Pull…"),
             (icon(IconName::ArrowUp), "Push…"),
-            (icon(IconName::Inbox), "Stash…"),
             (icon(IconName::FolderOpen), "Worktree…"),
-            (icon(IconName::Plus), tr("新建 Worktree…")),
         ];
         let card = popover_card(cx)
             .flex()
@@ -532,7 +530,7 @@ impl Workspace {
                                             || i == 2 && !self.commit_ready(),
                                     )
                                     .on_click(cx.listener(move |s, _, w, cx| {
-                                        if matches!(i, 3..=6) {
+                                        if matches!(i, 3..=5) {
                                             s.overlay = Overlay::None
                                         }
                                         match i {
@@ -544,9 +542,7 @@ impl Workspace {
                                             }
                                             4 => s.start_transfer(Direction::Pull, w, cx),
                                             5 => s.start_transfer(Direction::Push, w, cx),
-                                            6 => s.nav(Page::Stashes, cx),
-                                            7 => s.show_overlay(Overlay::Worktrees, w, cx),
-                                            _ => s.begin_tree(w, cx),
+                                            _ => s.show_overlay(Overlay::Worktrees, w, cx),
                                         }
                                         cx.notify()
                                     }))

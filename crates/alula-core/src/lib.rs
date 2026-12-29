@@ -8,7 +8,7 @@ mod transfer;
 pub use transfer::{BranchReview, Direction};
 mod process;
 mod worktree;
-pub use worktree::{Worktree, worktree_target};
+pub use worktree::{Relation as WorktreeRelation, Worktree, worktree_target};
 
 pub use diff::{
     ConflictVersions, DiffTarget, DiffTrees, FileDiff, HunkAction, PatchRange, Rollback,
@@ -190,16 +190,21 @@ impl Repository {
         Ok(display(self.git(&["--version"])?).trim().to_owned())
     }
 
-    pub fn snapshot(&self) -> Result<Snapshot> {
+    fn current_ref(&self) -> Result<String> {
         let branch = self.run(&["symbolic-ref", "--quiet", "HEAD"], None, &[0, 1])?;
         let branch = if branch.is_empty() {
             display(self.git(&["rev-parse", "--short", "HEAD"])?)
         } else {
             display(branch)
         };
+        Ok(branch.trim_end().to_owned())
+    }
+
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        let branch = self.current_ref()?;
+        let branch = branch.as_str();
         let changes = self.status()?;
         let refs = self.references()?;
-        let branch = branch.trim_end();
         let tracking = refs.iter().find(|r| r.name == branch).and_then(|local| {
             let upstream = local.upstream.as_deref()?;
             let remote = refs
@@ -560,36 +565,61 @@ impl Repository {
 
     pub fn stash_save_with_untracked(&self, message: &str, include_untracked: bool) -> Result<()> {
         self.write(|| {
-            let mut args = vec!["stash", "push"];
+            // Count reflog entries, not unique IDs. Two pushes can produce
+            // the same commit, and a clean push exits successfully.
+            let before = self.stashes()?.len();
+            // Push has no user pathspecs. Git's internal cleanup of untracked
+            // files uses a magic pathspec that must not be treated literally.
+            let mut args = vec!["--no-literal-pathspecs", "stash", "push"];
             if include_untracked {
                 args.push("--include-untracked");
             }
-            args.extend(["-m", message]);
+            if !message.trim().is_empty() {
+                args.extend(["-m", message]);
+            }
             self.git(&args)?;
+            ensure!(
+                self.stashes()?.len() > before,
+                tr("没有可贮藏的修改，未创建新贮藏")
+            );
             Ok(())
         })
     }
 
     pub fn stash_apply(&self, id: &str) -> Result<()> {
-        self.stash_action("apply", id)
+        self.stash_action("apply", id, None)
     }
 
     pub fn stash_pop(&self, id: &str) -> Result<()> {
-        self.stash_action("pop", id)
+        self.stash_action("pop", id, None)
     }
 
     pub fn stash_drop(&self, id: &str) -> Result<()> {
-        self.stash_action("drop", id)
+        self.stash_action("drop", id, None)
     }
 
-    fn stash_action(&self, action: &str, id: &str) -> Result<()> {
+    pub fn restore_stash_to(&self, id: &str, branch: &str, remove: bool) -> Result<()> {
+        self.stash_action(if remove { "pop" } else { "apply" }, id, Some(branch))
+    }
+
+    fn stash_action(&self, action: &str, id: &str, target: Option<&str>) -> Result<()> {
         self.write(|| {
-            let entry = self.stash_entry(id)?;
+            if let Some(target) = target {
+                let current = self.current_ref()?;
+                ensure!(
+                    current.strip_prefix("refs/heads/").unwrap_or(&current) == target,
+                    tr("当前分支已改变，请重新确认")
+                );
+            }
+            let mut entry = self.lookup_stash(id, action != "apply")?;
             if action != "drop" {
                 self.git(&["stash", "apply", "--index", "--", &entry.id])?;
             }
+            if action == "pop" {
+                // A concurrent push may have moved the selector during apply.
+                entry = self.lookup_stash(&entry.id, true)?;
+            }
             if action != "apply" {
-                let entry = self.stash_entry(&entry.id)?;
                 self.git(&["stash", "drop", "--", &entry.selector])?;
             }
             Ok(())
@@ -597,10 +627,22 @@ impl Repository {
     }
 
     fn stash_entry(&self, id: &str) -> Result<Stash> {
-        self.stashes()?
-            .into_iter()
+        self.lookup_stash(id, false)
+    }
+
+    fn lookup_stash(&self, id: &str, for_removal: bool) -> Result<Stash> {
+        let entries = self.stashes()?;
+        let entry = entries
+            .iter()
             .find(|entry| entry.id == id || entry.selector == id)
-            .context("Selected stash is no longer available")
+            .context(tr("贮藏已失效，请刷新"))?;
+        if for_removal {
+            ensure!(
+                entries.iter().filter(|e| e.id == entry.id).count() == 1,
+                tr("多条贮藏指向同一提交，无法安全移除。请刷新并检查重复记录。")
+            );
+        }
+        Ok(entry.clone())
     }
 
     fn working_content(&self, path: &Path) -> Result<Option<Vec<u8>>> {

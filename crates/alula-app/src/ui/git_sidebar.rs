@@ -822,8 +822,12 @@ impl Workspace {
         if self.settings.sidebar_collapsed {
             self.toggle_sidebar(cx);
         }
-        if self.history_visible() && self.drawers.compact_history(self.settings.history_height) {
+        if self.history_visible() && self.compact_git() {
             self.open_drawer(false, false, cx);
+        }
+        if self.settings.stash_open && self.compact_git() {
+            self.settings.stash_open = false;
+            self.save_settings();
         }
         self.composer.update(cx, |input, cx| input.focus(w, cx));
         cx.notify();

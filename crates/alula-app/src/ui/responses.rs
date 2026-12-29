@@ -5,7 +5,7 @@ use alula_platform::tf;
 impl Workspace {
     fn refresh_branch_views(&mut self, cx: &mut Context<Self>) {
         self.ref_menus = Default::default();
-        if self.page == Page::Changes && self.drawers.browsing {
+        if matches!(self.page, Page::Changes | Page::Stashes) && self.drawers.browsing {
             self.load_history(false, cx);
         } else if self.page != Page::History {
             self.timeline.scope = None;
@@ -67,7 +67,13 @@ impl Workspace {
         if self.snapshot.is_none() {
             self.ref_menus = Default::default();
         }
+        let previous = self.snapshot.as_ref().and_then(|s| {
+            s.stashes
+                .iter()
+                .position(|e| Some(&e.id) == self.selected_stash.as_ref())
+        });
         self.snapshot = Some(snapshot);
+        self.sync_stashes(previous, window, cx);
         if refresh_markers && self.content_loaded {
             self.refresh_gutter_changes(cx);
         }
@@ -391,7 +397,11 @@ impl Workspace {
                         && self.overlay == Overlay::Worktrees =>
                 {
                     match result {
-                        Ok(list) => self.worktrees = list,
+                        Ok((list, refs)) => {
+                            self.worktrees = list;
+                            self.tree_refs = refs;
+                            self.refresh_picker(cx);
+                        }
                         Err(e) => self.tree_error = Some(e.to_string()),
                     }
                 }
@@ -766,6 +776,7 @@ impl Workspace {
                         Err(e) => tf!("{label}失败 · {e}", "{label} failed · {e}"),
                     };
                     match kind {
+                        OperationKind::SaveStash if succeeded => self.reveal_stash = true,
                         OperationKind::Worktree(removed) => {
                             if succeeded {
                                 if let Some(path) = removed {
@@ -805,7 +816,7 @@ impl Workspace {
                         self.toast(tf!("{label}完成", "{label} complete"), cx);
                     }
                     self.record_git_result(msg, succeeded);
-                    self.refresh_selected = !self.unsaved_edits(cx);
+                    self.refresh_selected = self.page != Page::Stashes && !self.unsaved_edits(cx);
                     self.start_index();
                     self.refresh(cx);
                 }
@@ -951,8 +962,9 @@ impl Workspace {
                         }
                     }
                 }
-                Response::StashFiles(g, id, result)
+                Response::StashFiles(g, listing, id, result)
                     if g == self.repo_generation
+                        && listing == self.listing_generation
                         && self.selected_stash.as_ref() == Some(&id)
                         && self.page == Page::Stashes =>
                 {
@@ -961,17 +973,24 @@ impl Workspace {
                         Ok(files) => {
                             self.compared_files = files;
                             self.expand_tree(true, cx);
-                            if let Some(p) = self
+                            if let Some((i, entry)) = self
                                 .comparison
                                 .tree
                                 .iter()
-                                .find(|e| !e.directory)
-                                .map(|e| e.path.clone())
+                                .enumerate()
+                                .filter(|(_, e)| !e.directory)
+                                .min_by_key(|(_, e)| {
+                                    Some(&e.path) != self.drawers.stash_path.as_ref()
+                                })
                             {
-                                self.select_file(p, cx)
+                                self.review_scroll.scroll_to_item(i, ScrollStrategy::Center);
+                                self.select_file(entry.path.clone(), cx)
                             }
                         }
-                        Err(e) => self.status = e.to_string(),
+                        Err(e) => {
+                            self.comparison.error = Some(e.to_string());
+                            self.status = e.to_string()
+                        }
                     }
                 }
                 Response::Conflict(key, result) if self.session.accepts(&key) => match result {

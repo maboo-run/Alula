@@ -237,11 +237,12 @@ fn workbench_branch_labels_and_tree_create_cancel_delete(cx: &mut TestAppContext
     win.simulate_click(point(px(60.), px(640.)), Modifiers::default());
     win.update(|_, cx| assert!(view.read(cx).overlay == Overlay::None));
     click(win, "branch-picker");
-    click(win, "branch-action-7");
+    click(win, "branch-action-6");
     poll_until(&view, win, |s| s.worktrees.len() == 1);
     assert!(win.debug_bounds("remove-tree-0").is_none());
     click(win, "return-refs");
-    click(win, "branch-action-8");
+    click(win, "branch-action-6");
+    click(win, "add-tree");
     click(win, "tree-path");
     win.simulate_keystrokes("cmd-a");
     win.simulate_input(path.to_str().unwrap());
@@ -276,12 +277,16 @@ fn workbench_branch_labels_and_tree_create_cancel_delete(cx: &mut TestAppContext
     click(win, "tree-branch");
     win.simulate_input("not-here");
     win.simulate_keystrokes("enter");
+    assert!(!path.exists());
+    click(win, "create-tree");
     poll_until(&view, win, |s| !s.busy && s.tree_error.is_some());
     assert!(win.debug_bounds("tree-error").is_some());
     click(win, "tree-branch");
     win.simulate_keystrokes("cmd-a");
     win.simulate_input("base");
     win.simulate_keystrokes("enter");
+    assert!(!path.exists());
+    click(win, "create-tree");
     poll_until(&view, win, |s| !s.busy && s.worktrees.len() == 2);
     assert_eq!(git(&path, &["branch", "--show-current"]), b"base\n");
     click(win, "open-tree-1");
@@ -289,12 +294,12 @@ fn workbench_branch_labels_and_tree_create_cancel_delete(cx: &mut TestAppContext
         !s.busy && s.root.as_ref() == Some(&path) && s.snapshot.is_some()
     });
     click(win, "branch-picker");
-    click(win, "branch-action-7");
+    click(win, "branch-action-6");
     poll_until(&view, win, |s| s.worktrees.len() == 2);
     click(win, "open-tree-0");
     poll_until(&view, win, |s| !s.busy && s.root.as_ref() == Some(&root));
     click(win, "branch-picker");
-    click(win, "branch-action-7");
+    click(win, "branch-action-6");
     poll_until(&view, win, |s| s.worktrees.len() == 2);
     click(win, "remove-tree-1");
     answer_dialog(win, "删除工作树");
@@ -384,7 +389,7 @@ fn workbench_tree_compact_card_ref_picker_and_relative_checkout(cx: &mut TestApp
     win.update(|_, cx| view.update(cx, |s, cx| s.open(root.clone(), cx)));
     poll_until(&view, win, |s| s.snapshot.is_some() && !s.busy);
     click(win, "branch-picker");
-    click(win, "branch-action-7");
+    click(win, "branch-action-6");
     poll_until(&view, win, |s| s.worktrees.len() == 1);
     assert!(win.debug_bounds("tree-card").unwrap().size.height < px(180.));
     click(win, "add-tree");
@@ -406,7 +411,7 @@ fn workbench_tree_compact_card_ref_picker_and_relative_checkout(cx: &mut TestApp
         win.debug_bounds("tree-target").unwrap().bottom()
             < win.debug_bounds("tree-base").unwrap().top()
     );
-    click(win, "tree-choose");
+    click(win, "tree-base");
     win.run_until_parked();
     let position = win.debug_bounds("tree-ref-4").unwrap().center();
     win.simulate_event(ScrollWheelEvent {
@@ -416,16 +421,13 @@ fn workbench_tree_compact_card_ref_picker_and_relative_checkout(cx: &mut TestApp
         ..Default::default()
     });
     win.run_until_parked();
-    assert!(
-        win.debug_bounds("tree-ref-14").unwrap().bottom()
-            <= win.debug_bounds("tree-card").unwrap().bottom()
-    );
+    assert!(win.debug_bounds("tree-ref-14").unwrap().bottom() <= px(720.));
     win.simulate_input("missing");
     win.run_until_parked();
     assert!(win.debug_bounds("tree-no-refs").is_some());
-    win.simulate_keystrokes("enter escape");
+    win.simulate_keystrokes("escape");
     click(win, "tree-existing");
-    click(win, "tree-choose-local");
+    click(win, "tree-branch");
     win.simulate_input("origin/review");
     win.run_until_parked();
     win.simulate_keystrokes("cmd-a");
@@ -433,7 +435,7 @@ fn workbench_tree_compact_card_ref_picker_and_relative_checkout(cx: &mut TestApp
     win.run_until_parked();
     click(win, "tree-ref-0");
     click(win, "tree-new");
-    click(win, "tree-choose");
+    click(win, "tree-base");
     win.simulate_input("review");
     win.run_until_parked();
     assert!(win.debug_bounds("tree-ref-2").is_some());
@@ -457,7 +459,7 @@ fn workbench_tree_compact_card_ref_picker_and_relative_checkout(cx: &mut TestApp
         assert!(s.overlay == Overlay::None && s.tree_form.is_none() && s.worktrees.is_empty());
     });
     click(win, "branch-picker");
-    click(win, "branch-action-7");
+    click(win, "branch-action-6");
     poll_until(&view, win, |s| s.worktrees.len() == 1);
     assert!(win.debug_bounds("tree-card").unwrap().size.height < px(180.));
 }
@@ -488,7 +490,7 @@ fn workbench_two_line_tree_rows_show_git_identity_and_full_tooltips(cx: &mut Tes
     win.update(|_, cx| view.update(cx, |s, cx| s.open(root.clone(), cx)));
     poll_until(&view, win, |s| s.snapshot.is_some() && !s.busy);
     click(win, "branch-picker");
-    click(win, "branch-action-7");
+    click(win, "branch-action-6");
     poll_until(&view, win, |s| s.worktrees.len() == 2);
     let card = win.debug_bounds("tree-card").unwrap();
     let name = win.debug_bounds("tree-name-1-short").unwrap();
@@ -526,20 +528,20 @@ fn workbench_tree_backdrop_dismisses_all_levels_and_back_tracks_entry(cx: &mut T
     };
     for depth in 0..3 {
         click(win, "branch-picker");
-        click(win, "branch-action-7");
+        click(win, "branch-action-6");
         poll_until(&view, win, |s| s.worktrees.len() == 1);
         if depth >= 1 {
             click(win, "add-tree");
         }
         if depth == 2 {
-            click(win, "tree-choose");
+            click(win, "tree-base");
         }
         outside(win);
     }
     click(win, "branch-picker");
-    click(win, "branch-action-7");
+    click(win, "branch-action-6");
     click(win, "add-tree");
-    click(win, "tree-choose");
+    click(win, "tree-base");
     click(win, "return-refs");
     click(win, "tree-branch");
     click(win, "return-refs");
@@ -550,11 +552,11 @@ fn workbench_tree_backdrop_dismisses_all_levels_and_back_tracks_entry(cx: &mut T
     click(win, "return-refs");
     win.update(|_, cx| assert!(view.read(cx).overlay == Overlay::Branches));
     for key in [false, true] {
-        let direct = win.debug_bounds("branch-action-8").unwrap();
-        assert!(direct.bottom() < win.debug_bounds("branch-card").unwrap().bottom());
-        click(win, "branch-action-8");
+        assert!(win.debug_bounds("branch-action-7").is_none());
+        click(win, "branch-action-6");
+        click(win, "add-tree");
         win.update(|_, cx| assert!(view.read(cx).tree_form.is_some()));
-        click(win, "tree-choose");
+        click(win, "tree-base");
         if key {
             win.simulate_keystrokes("escape");
         } else {
@@ -567,16 +569,19 @@ fn workbench_tree_backdrop_dismisses_all_levels_and_back_tracks_entry(cx: &mut T
             click(win, "return-refs");
         }
         win.run_until_parked();
-        win.update(|_, cx| assert!(view.read(cx).overlay == Overlay::Branches));
+        win.update(|_, cx| assert!(view.read(cx).overlay == Overlay::Worktrees));
+        click(win, "return-refs");
     }
-    click(win, "branch-action-8");
+    click(win, "branch-action-6");
+    click(win, "add-tree");
     click(win, "create-tree");
     win.update(|_, cx| assert!(view.read(cx).tree_error.is_some()));
     outside(win);
     for close_button in [true, false] {
         click(win, "branch-picker");
-        click(win, "branch-action-8");
-        click(win, "tree-choose");
+        click(win, "branch-action-6");
+        click(win, "add-tree");
+        click(win, "tree-base");
         if close_button {
             click(win, "close-worktrees");
             win.update(|_, cx| {
@@ -715,4 +720,129 @@ fn workbench_sticky_tracks_pan_and_wrap_of_long_signatures(cx: &mut TestAppConte
         assert_eq!(s.reader.read(cx).cursor_position().line, 1);
         assert!(s.viewport.row_y(false, 1) >= 0.);
     });
+}
+
+#[gpui::test]
+fn workbench_tree_reopen_discovers_cli_and_disables_occupied_local_branch(cx: &mut TestAppContext) {
+    let repo = repository();
+    let root = repo.path().canonicalize().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().canonicalize().unwrap().join("cli");
+    let (view, win) = workspace(cx);
+    win.update(|_, cx| view.update(cx, |s, cx| s.open(root.clone(), cx)));
+    poll_until(&view, win, |s| s.snapshot.is_some() && !s.busy);
+    click(win, "branch-picker");
+    click(win, "branch-action-6");
+    poll_until(&view, win, |s| s.worktrees.len() == 1);
+    click(win, "close-worktrees");
+    git(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "cli-topic",
+            path.to_str().unwrap(),
+            "base",
+        ],
+    );
+    std::fs::write(path.join("pending"), "keep").unwrap();
+    click(win, "branch-picker");
+    let branch_card = win.debug_bounds("branch-card").unwrap();
+    click(win, "branch-action-6");
+    poll_until(&view, win, |s| s.worktrees.len() == 2);
+    let tree_card = win.debug_bounds("tree-card").unwrap();
+    assert!(win.debug_bounds("tree-relation-0").is_none());
+    assert!(win.debug_bounds("tree-relation-1").is_some());
+    assert_eq!(tree_card.right(), branch_card.right());
+    assert_eq!(tree_card.top(), branch_card.top());
+    win.update(|_, cx| {
+        let t = &view.read(cx).worktrees[1];
+        assert_eq!(
+            t.relation,
+            alula_core::WorktreeRelation::Merged("main".into())
+        );
+        assert_eq!(t.changes, Some(1));
+    });
+    click(win, "add-tree");
+    click(win, "tree-existing");
+    let form = win.debug_bounds("tree-card").unwrap();
+    click(win, "tree-branch");
+    win.simulate_input("cli-topic");
+    win.run_until_parked();
+    assert_eq!(form, win.debug_bounds("tree-card").unwrap());
+    assert!(win.debug_bounds("tree-occupied-0").is_some());
+    assert!(
+        win.debug_bounds("tree-ref-0").unwrap().top()
+            >= win.debug_bounds("tree-branch").unwrap().bottom()
+    );
+    win.simulate_keystrokes("enter escape");
+    win.update(|_, cx| assert!(view.read(cx).tree_form.is_some()));
+    click(win, "create-tree");
+    win.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .tree_error
+                .as_ref()
+                .is_some_and(|s| s.contains("检出"))
+        )
+    });
+    assert!(path.join("pending").exists());
+}
+
+#[gpui::test]
+fn workbench_tree_direct_typing_and_async_ref_selection(cx: &mut TestAppContext) {
+    let repo = repository();
+    let root = repo.path().canonicalize().unwrap();
+    for branch in ["topic-1", "topic-2"] {
+        git(&root, &["branch", branch]);
+    }
+    let (view, win) = workspace(cx);
+    win.update(|_, cx| view.update(cx, |s, cx| s.open(root.clone(), cx)));
+    poll_until(&view, win, |s| s.snapshot.is_some() && !s.busy);
+    click(win, "branch-picker");
+    click(win, "branch-action-6");
+    poll_until(&view, win, |s| s.worktrees.len() == 1);
+    click(win, "add-tree");
+    let state = |win: &mut VisualTestContext| {
+        win.update(|_, cx| view.read(cx).tree_form.as_ref().unwrap().ref_state(cx))
+    };
+    win.simulate_keystrokes("tab tab");
+    win.simulate_input("head");
+    win.run_until_parked();
+    assert_eq!(state(win), ("head".into(), true));
+    win.simulate_keystrokes("down enter");
+    assert_eq!(state(win), ("HEAD".into(), false));
+    click(win, "tree-base");
+    assert!(state(win).1);
+    click(win, "tree-arrow");
+    assert!(!state(win).1);
+    click(win, "tree-arrow");
+    win.simulate_input("refs/heads/bas");
+    win.simulate_keystrokes("enter");
+    assert_eq!(state(win), ("refs/heads/base".into(), false));
+    win.simulate_keystrokes("cmd-a");
+    let sha = String::from_utf8(git(&root, &["rev-parse", "HEAD"])).unwrap();
+    win.simulate_input(sha.trim());
+    win.simulate_keystrokes("escape");
+    assert_eq!(state(win), (sha.trim().to_owned(), false));
+    click(win, "tree-existing");
+    win.simulate_input("topic");
+    win.run_until_parked();
+    assert_eq!(state(win), ("topic".into(), true));
+    win.simulate_keystrokes("down");
+    // A new ref changes the order while the dropdown is open.
+    git(&root, &["branch", "topic-0"]);
+    let reload = |win: &mut VisualTestContext| {
+        win.update(|_, cx| view.update(cx, |s, _| s.reload_worktrees()));
+        poll_until(&view, win, |s| !s.worktrees.is_empty());
+    };
+    reload(win);
+    win.simulate_keystrokes("enter");
+    assert_eq!(state(win), ("topic-2".into(), false));
+    click(win, "tree-branch");
+    git(&root, &["branch", "-d", "topic-2"]);
+    reload(win);
+    win.simulate_keystrokes("enter");
+    assert_eq!(state(win), ("base".into(), false));
 }

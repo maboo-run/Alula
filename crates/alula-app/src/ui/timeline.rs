@@ -198,7 +198,7 @@ pub(super) fn ref_badge(name: &str, extra: usize, cx: &App) -> Div {
 impl Workspace {
     pub(super) fn history_row(&self, i: usize, cx: &Context<Self>) -> AnyElement {
         let c = &self.history[i];
-        let active = self.selected_commit.as_ref() == Some(&c.id);
+        let active = self.page != Page::Stashes && self.selected_commit.as_ref() == Some(&c.id);
         let ahead = self
             .snapshot
             .as_ref()

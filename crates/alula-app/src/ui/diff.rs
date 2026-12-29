@@ -710,7 +710,8 @@ impl Workspace {
         cx.notify();
     }
     pub(super) fn review_readonly(&self) -> bool {
-        self.sidebar_review.verifying
+        self.page == Page::Stashes
+            || self.sidebar_review.verifying
             || (self.is_diff_view()
                 && (self.settings.ignore_whitespace || self.preview_left.is_some()))
     }

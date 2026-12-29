@@ -415,7 +415,7 @@ impl Workspace {
     pub(super) fn sidebar_tab(&self) -> Option<usize> {
         match self.page {
             Page::Code => Some(usize::from(self.reading.bookmarks)),
-            Page::Changes | Page::History | Page::Compare => Some(2),
+            Page::Changes | Page::History | Page::Compare | Page::Stashes => Some(2),
             _ => None,
         }
     }
@@ -532,6 +532,7 @@ impl Workspace {
         match self.page {
             Page::Code => &self.filter,
             Page::Changes => &self.changes_filter,
+            Page::Stashes => &self.stash_filter,
             _ => &self.review_filter,
         }
     }
@@ -539,6 +540,8 @@ impl Workspace {
     pub(super) fn file_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let title = if self.page == Page::Code {
             tr("项目文件")
+        } else if self.page == Page::Stashes {
+            tr("贮藏文件")
         } else {
             tr("变更文件")
         };
@@ -568,8 +571,8 @@ impl Workspace {
         let count = changes.as_ref().map_or(entries.len(), Vec::len);
         let view = cx.weak_entity();
         let measured = self.drawers.pane_height;
-        let compact =
-            self.history_visible() && self.drawers.compact_history(self.settings.history_height);
+        let compact = matches!(self.page, Page::Changes | Page::History | Page::Stashes)
+            && self.compact_git();
         let pane = div()
             .debug_selector(|| "sidebar-pane".into())
             .relative()
@@ -608,6 +611,10 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .when(
+                self.page == Page::Stashes && (!compact || self.drawers.pane_height >= 690.),
+                |d| d.child(self.stash_card(cx)),
+            )
             .when(self.page == Page::History && !compact, |d| {
                 d.child(self.commit_card(cx))
             })
@@ -1169,8 +1176,15 @@ impl Workspace {
             });
         pane.child(body)
             .when(
-                matches!(self.page, Page::Code | Page::Changes | Page::History),
-                |d| d.child(self.drawer(cx)),
+                matches!(
+                    self.page,
+                    Page::Code | Page::Changes | Page::History | Page::Stashes
+                ),
+                |d| d.child(self.drawer(false, cx)),
+            )
+            .when(
+                matches!(self.page, Page::Changes | Page::History | Page::Stashes),
+                |d| d.child(self.drawer(true, cx)),
             )
             .into_any_element()
     }
@@ -1235,7 +1249,7 @@ impl Workspace {
         }
     }
     pub(super) fn rebuild_review_tree(&mut self, cx: &App) {
-        let query = self.path_filter(&self.review_filter.read(cx).value());
+        let query = self.path_filter(&self.active_path_filter().read(cx).value());
         self.comparison.tree =
             tree_entries(&self.compared_files, &self.comparison.expanded, &query);
     }

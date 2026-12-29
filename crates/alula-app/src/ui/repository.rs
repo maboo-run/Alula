@@ -246,6 +246,9 @@ impl Workspace {
         self.return_page = Page::Code;
         self.refresh_selected = false;
         self.selected_stash = None;
+        self.stash_prompt = None;
+        self.reset_worktrees();
+        self.reveal_stash = false;
         self.active_compare = None;
         self.staged = false;
         self.dialog = Dialog::None;

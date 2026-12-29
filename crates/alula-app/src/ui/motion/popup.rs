@@ -175,6 +175,6 @@ impl Overlay {
 }
 impl Dialog {
     pub(in crate::ui) fn is_git(self) -> bool {
-        self.is_commit() || matches!(self, Self::Branch | Self::Stash)
+        self.is_commit() || matches!(self, Self::Branch | Self::Stash | Self::ConfirmStash)
     }
 }

@@ -55,6 +55,15 @@ pub struct Worktree {
     pub path: PathBuf,
     pub branch: Option<String>,
     pub head: Option<String>,
+    pub relation: Relation,
+    pub changes: Option<usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Relation {
+    Equal(String),
+    Merged(String),
+    Unknown,
 }
 
 impl crate::Repository {
@@ -80,6 +89,8 @@ impl crate::Repository {
                 path: crate::path_from_git(path)?,
                 branch: None,
                 head: None,
+                relation: Relation::Unknown,
+                changes: None,
             };
             for field in fields.by_ref().take_while(|f| !f.is_empty()) {
                 if let Some(branch) = field.strip_prefix(b"branch refs/heads/") {
@@ -91,6 +102,63 @@ impl crate::Repository {
             trees.push(tree);
         }
         Ok(trees)
+    }
+
+    /// Only the worktree menu needs per-checkout status. Keep path discovery
+    /// and removal validation independent of potentially slow status scans.
+    pub fn worktree_report(&self) -> Result<(Vec<Worktree>, Vec<crate::Reference>)> {
+        let mut trees = self.worktree_entries()?;
+        let origin = self
+            .git(&["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+            .ok()
+            .and_then(|v| String::from_utf8(v).ok());
+        let default = origin
+            .as_deref()
+            .and_then(|v| v.trim().strip_prefix("refs/remotes/origin/"));
+        let refs = self.references().unwrap_or_default();
+        let base = [
+            Some("main"),
+            default,
+            Some("master"),
+            trees.first().and_then(|t| t.branch.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|name| {
+            let local = format!("refs/heads/{name}");
+            refs.iter()
+                .find(|r| r.name == local)
+                .map(|r| (name.to_owned(), &r.target))
+        });
+        for tree in &mut trees {
+            if let (Some((name, tip)), Some(head)) = (&base, &tree.head) {
+                tree.relation = if head == *tip {
+                    Relation::Equal(name.clone())
+                } else if self
+                    .git(&[
+                        "--no-replace-objects",
+                        "merge-base",
+                        "--is-ancestor",
+                        head,
+                        tip,
+                    ])
+                    .is_ok()
+                {
+                    Relation::Merged(name.clone())
+                } else {
+                    Relation::Unknown
+                };
+            }
+            tree.changes =
+                Self::open_with_options(&tree.path, Some(self.git.clone()), self.token.clone())
+                    .ok()
+                    .filter(|r| {
+                        r.root == tree.path && std::sync::Arc::ptr_eq(&self.writes, &r.writes)
+                    })
+                    .and_then(|r| r.status().ok())
+                    .map(|v| v.len());
+        }
+        Ok((trees, refs))
     }
 
     /// None checks out an existing local branch. A base creates a new branch,

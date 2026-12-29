@@ -346,10 +346,15 @@ impl Workspace {
             }
         }
         self.dialog = Dialog::None;
+        self.stash_prompt = None;
         cx.notify();
     }
     pub(super) fn submit_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog.is_commit() && self.busy {
+            return;
+        }
+        if self.dialog == Dialog::ConfirmStash {
+            self.confirm_stash(window, cx);
             return;
         }
         let text = self.form.read(cx).value().to_string();
@@ -422,7 +427,7 @@ impl Workspace {
             self.open_created(path, window, cx);
             return;
         }
-        if self.dialog != Dialog::Bookmark && text.trim().is_empty() {
+        if !matches!(self.dialog, Dialog::Bookmark | Dialog::Stash) && text.trim().is_empty() {
             self.status = tr("请填写内容").into();
             if self.dialog.is_commit() {
                 self.tools.creation_error = Some(tr("请填写提交说明").into());
@@ -512,9 +517,12 @@ impl Workspace {
                 move |r| r.branch_create(&text).map(|_| ()),
                 cx,
             ),
-            Dialog::Stash => {
-                self.operation(tr("保存贮藏"), move |r| r.stash_save(&text).map(|_| ()), cx)
-            }
+            Dialog::Stash => self.run_operation(
+                tr("保存贮藏"),
+                OperationKind::SaveStash,
+                move |r| r.stash_save(&text),
+                cx,
+            ),
             _ => {}
         }
         if kind.is_commit() && !self.busy {
@@ -523,6 +531,9 @@ impl Workspace {
         }
     }
     pub(super) fn dialog_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.dialog == Dialog::ConfirmStash {
+            return self.stash_confirmation(cx);
+        }
         let submitting = self.dialog.is_commit() && self.busy;
         let title = match self.dialog {
             Dialog::Commit => tr("提交暂存区"),
@@ -549,6 +560,22 @@ impl Workspace {
                 prompt::card(cx, px(self.dialog.size().0))
                     .debug_selector(|| "dialog-card".into())
                     .child(prompt::heading().child(title))
+                    .when(self.dialog == Dialog::Stash, |d| {
+                        d.when_some(self.snapshot.as_ref(), |d, snap| {
+                            d.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(tf!(
+                                        "{} · {} 个文件（含未跟踪文件）",
+                                        "{} · Files: {} (including untracked)",
+                                        snap.branch,
+                                        snap.changes.len()
+                                    )),
+                            )
+                        })
+                    })
                     .when(self.dialog == Dialog::Bookmark, |d| {
                         d.when_some(self.tools.note.as_ref(), |d, b| {
                             d.child(

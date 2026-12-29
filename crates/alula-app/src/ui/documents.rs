@@ -128,6 +128,9 @@ impl Workspace {
     }
 
     pub(super) fn select_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.page == Page::Stashes {
+            self.drawers.stash_path = Some(path.clone());
+        }
         self.remember_position(cx);
         self.load_source(path, cx);
     }
