@@ -3,6 +3,7 @@ use alula_platform::i18n::tr;
 use alula_platform::tf;
 mod picker;
 use picker::Picker;
+pub(super) type Report = (Vec<alula_core::Worktree>, Vec<alula_core::Reference>);
 
 pub(super) struct Form {
     path: Entity<InputState>,
@@ -10,12 +11,25 @@ pub(super) struct Form {
     base: Entity<InputState>,
     existing: Entity<InputState>,
     new_branch: bool,
-    direct: bool,
     picker: Option<Picker>,
+    applied: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Form {
+    #[cfg(test)]
+    pub(super) fn target_text(&self, cx: &App) -> String {
+        self.path.read(cx).value().to_string()
+    }
+
+    #[cfg(test)]
+    pub(super) fn ref_state(&self, cx: &App) -> (String, bool) {
+        (
+            self.ref_input().read(cx).value().to_string(),
+            self.picker.is_some(),
+        )
+    }
+
     fn branch(&self) -> &Entity<InputState> {
         if self.new_branch {
             &self.branch
@@ -39,24 +53,21 @@ impl Workspace {
             return;
         };
         self.worktrees.clear();
+        self.tree_refs.clear();
         self.branch_request += 1;
         let seq = self.branch_request;
         let tx = self.sender.clone();
         let g = self.repo_generation;
         let git = self.git_path();
         std::thread::spawn(move || {
-            let result = Repository::open_with_git(root, git).and_then(|r| r.worktree_entries());
+            let result = Repository::open_with_git(root, git).and_then(|r| r.worktree_report());
             let _ = tx.send(Response::Worktrees(g, seq, result));
         });
     }
 
     pub(super) fn begin_tree(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let direct = self.overlay == Overlay::Branches;
-        if direct {
-            self.show_overlay(Overlay::Worktrees, w, cx);
-            if self.overlay != Overlay::Worktrees {
-                return;
-            }
+        if self.overlay != Overlay::Worktrees {
+            return;
         }
         let Some(root) = self.root.as_deref() else {
             return;
@@ -80,9 +91,10 @@ impl Workspace {
         let subscriptions = [&path, &branch, &existing, &base]
             .into_iter()
             .map(|input| {
-                cx.subscribe(input, |s, _, event, cx| {
+                cx.subscribe_in(input, w, |s, input, event, w, cx| {
                     if matches!(event, InputEvent::Change) {
                         s.tree_error = None;
+                        s.ref_changed(input, w, cx);
                         cx.notify();
                     }
                 })
@@ -95,8 +107,8 @@ impl Workspace {
             existing,
             base,
             new_branch: true,
-            direct,
             picker: None,
+            applied: None,
             _subscriptions: subscriptions,
         });
         self.tree_error = None;
@@ -108,9 +120,8 @@ impl Workspace {
             && form.picker.take().is_some()
         {
             form.ref_input().update(cx, |r, cx| r.focus(w, cx));
-        } else if self.tree_form.take().is_some_and(|f| f.direct) {
-            self.show_overlay(Overlay::Branches, w, cx);
         } else {
+            self.tree_form = None;
             self.focus.focus(w);
         }
         self.tree_error = None;
@@ -127,6 +138,9 @@ impl Workspace {
         let Some(form) = &mut self.tree_form else {
             return false;
         };
+        if key == "tab" {
+            form.picker = None;
+        }
         if form.picker.is_some() {
             return self.picker_key(key, w, cx);
         }
@@ -145,7 +159,11 @@ impl Workspace {
                 } else {
                     1
                 };
-                inputs[(i + step) % count].update(cx, |r, cx| r.focus(w, cx));
+                let next = inputs[(i + step) % count];
+                next.update(cx, |r, cx| r.focus(w, cx));
+                if next == form.ref_input() {
+                    w.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+                }
             }
             "enter" if inputs[i].update(cx, |r, cx| r.marked_text_range(w, cx).is_none()) => {
                 self.create_tree(cx)
@@ -154,7 +172,7 @@ impl Workspace {
                 if inputs[i] == form.ref_input()
                     && inputs[i].update(cx, |r, cx| r.marked_text_range(w, cx).is_none()) =>
             {
-                self.choose_ref(w, cx)
+                self.choose_ref(false, w, cx)
             }
             _ => return false,
         }
@@ -172,6 +190,13 @@ impl Workspace {
             Some(tr("请输入目标路径").into())
         } else if branch.is_empty() {
             Some(tr("请输入或选择本地分支").into())
+        } else if !form.new_branch
+            && self
+                .worktrees
+                .iter()
+                .any(|t| t.branch.as_ref() == Some(&branch))
+        {
+            Some(tr("该分支已在工作树中检出").into())
         } else if base.as_deref() == Some("") {
             Some(tr("请输入或选择起点").into())
         } else {
@@ -231,7 +256,7 @@ impl Workspace {
             .root
             .as_deref()
             .and_then(|root| alula_core::worktree_target(root, Path::new(path.trim())).ok());
-        let field = |id: &'static str, label: &'static str, input: &Entity<InputState>| {
+        let mut field = |id: &'static str, label: &'static str, input: &Entity<InputState>| {
             div()
                 .flex()
                 .items_center()
@@ -239,33 +264,60 @@ impl Workspace {
                 .child(div().w(px(68.)).child(label))
                 .child(
                     div()
+                        .id(id)
+                        .relative()
                         .debug_selector(|| id.into())
                         .flex_1()
                         .min_w_0()
-                        .child(Input::new(input).cleanable(true).disabled(self.busy)),
-                )
-                .when(input == form.ref_input(), |d| {
-                    d.child(
-                        Button::new("tree-choose")
-                            .debug_selector(|| {
-                                if form.new_branch {
-                                    "tree-choose"
-                                } else {
-                                    "tree-choose-local"
+                        .child(Input::new(input).cleanable(true).disabled(self.busy).when(
+                            input == form.ref_input(),
+                            |d| {
+                                d.suffix(
+                                    div()
+                                        .id("tree-arrow")
+                                        .debug_selector(|| "tree-arrow".into())
+                                        .cursor_pointer()
+                                        .child(
+                                            gpui_component::Icon::new(if form.picker.is_some() {
+                                                IconName::ChevronUp
+                                            } else {
+                                                IconName::ChevronDown
+                                            })
+                                            .small(),
+                                        )
+                                        .on_click(cx.listener(|s, _, w, cx| {
+                                            cx.stop_propagation();
+                                            if s.tree_form
+                                                .as_ref()
+                                                .is_some_and(|f| f.picker.is_some())
+                                            {
+                                                s.back_tree(w, cx);
+                                            } else {
+                                                s.choose_ref(false, w, cx);
+                                            }
+                                        })),
+                                )
+                            },
+                        ))
+                        .when(input == form.ref_input(), |d| {
+                            d.on_click(cx.listener(|s, _, w, cx| {
+                                cx.stop_propagation();
+                                if s.tree_form.as_ref().is_some_and(|f| f.picker.is_none()) {
+                                    s.choose_ref(false, w, cx);
                                 }
-                                .into()
-                            })
-                            .label(tr("选择"))
-                            .icon(IconName::ChevronDown)
-                            .disabled(self.busy)
-                            .tooltip(if form.new_branch {
-                                tr("选择分支或标签")
-                            } else {
-                                tr("选择本地分支")
-                            })
-                            .on_click(cx.listener(|s, _, w, cx| s.choose_ref(w, cx))),
-                    )
-                })
+                            }))
+                            .when_some(
+                                form.picker.as_ref(),
+                                |d, p| {
+                                    d.child(
+                                        div().absolute().top(px(36.)).left_0().w_full().child(
+                                            deferred(self.tree_picker(p, cx)).with_priority(2),
+                                        ),
+                                    )
+                                },
+                            )
+                        }),
+                )
         };
         let branch = field(
             "tree-branch",
@@ -306,6 +358,7 @@ impl Workspace {
                                 .disabled(self.busy)
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     if let Some(f) = &mut s.tree_form {
+                                        f.picker = None;
                                         f.new_branch = new;
                                         f.branch().update(cx, |r, cx| r.focus(w, cx));
                                         s.tree_error = None;
@@ -378,14 +431,12 @@ impl Workspace {
     }
 
     pub(super) fn worktrees_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let picker = self.tree_form.as_ref().and_then(|f| f.picker.as_ref());
         let title = match &self.tree_form {
             None => tr("工作树"),
-            Some(f) if picker.is_some() && f.new_branch => tr("选择起点"),
-            Some(_) if picker.is_some() => tr("选择本地分支"),
             Some(_) => tr("创建工作树"),
         };
         let mut card = popover_card(cx)
+            .id("tree-card")
             .debug_selector(|| "tree-card".into())
             .w(px(536.))
             .flex()
@@ -450,10 +501,20 @@ impl Workspace {
                             .on_click(cx.listener(|s, _, w, cx| s.dismiss_branch_menu(w, cx))),
                     ),
             );
-        if let Some(p) = picker {
-            card = card.child(self.tree_picker(p, cx));
-        } else if let Some(form) = &self.tree_form {
-            card = card.child(self.tree_fields(form, cx));
+        if let Some(form) = &self.tree_form {
+            // Let the clicked control handle the click first. In particular,
+            // Back must close just the picker, and inputs must keep focus.
+            card = card
+                .when(form.picker.is_some(), |d| {
+                    d.on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(f) = &mut s.tree_form
+                            && f.picker.take().is_some()
+                        {
+                            cx.notify();
+                        }
+                    }))
+                })
+                .child(self.tree_fields(form, cx));
         } else {
             card = card.child(
                 div()
@@ -473,6 +534,34 @@ impl Workspace {
                             None => tr("无检出分支").to_owned(),
                         });
                         let width = if i == 0 { 480. } else { 444. };
+                        use alula_core::WorktreeRelation;
+                        let relation = match &tree.relation {
+                            WorktreeRelation::Equal(base) if tree.branch.as_ref() == Some(base) => {
+                                None
+                            }
+                            WorktreeRelation::Equal(base) => Some((
+                                tf!("与 {base} 一致", "Same as {base}"),
+                                IconName::Check,
+                                cx.theme().muted_foreground,
+                            )),
+                            WorktreeRelation::Merged(base) => Some((
+                                tf!("已合入 {base}", "Merged into {base}"),
+                                IconName::CircleCheck,
+                                cx.theme().success,
+                            )),
+                            WorktreeRelation::Unknown => Some((
+                                tr("待确认").to_owned(),
+                                IconName::Info,
+                                cx.theme().muted_foreground,
+                            )),
+                        };
+                        let changes = match tree.changes {
+                            Some(0) => String::new(),
+                            Some(1) => tr("1 个本地改动").to_owned(),
+                            Some(n) => tf!("{n} 个本地改动", "{n} local changes"),
+                            None => tr("本地状态未知").to_owned(),
+                        };
+                        let width = width - 156.;
                         let mut remaining = width;
                         let mut title = div().flex().items_center().gap(px(6.));
                         for (show, label, size) in
@@ -520,14 +609,67 @@ impl Workspace {
                                                 s.request_open(path.clone(), w, cx)
                                             }))
                                     })
-                                    .child(title.child(tree_label(i, true, name, remaining, cx)))
-                                    .child(tree_label(
-                                        i,
-                                        false,
-                                        tree.path.display().to_string(),
-                                        width,
-                                        cx,
-                                    )),
+                                    .child(
+                                        title
+                                            .child(tree_label(i, true, name, remaining, cx))
+                                            .when_some(relation, |d, (label, icon, color)| {
+                                                let tip = format!(
+                                                    "{} · {}",
+                                                    label,
+                                                    tr("仅比较提交历史，不包含未提交的本地修改。")
+                                                );
+                                                d.child(
+                                                    div()
+                                                        .id(("tree-relation", i))
+                                                        .debug_selector(|| {
+                                                            format!("tree-relation-{i}")
+                                                        })
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_end()
+                                                        .gap_1()
+                                                        .text_xs()
+                                                        .text_color(color)
+                                                        .child(
+                                                            gpui_component::Icon::new(icon)
+                                                                .xsmall(),
+                                                        )
+                                                        .child(
+                                                            div().min_w_0().truncate().child(label),
+                                                        )
+                                                        .tooltip(move |w, cx| {
+                                                            gpui_component::tooltip::Tooltip::new(
+                                                                tip.clone(),
+                                                            )
+                                                            .build(w, cx)
+                                                        }),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .child(tree_label(
+                                                i,
+                                                false,
+                                                tree.path.display().to_string(),
+                                                width,
+                                                cx,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .text_right()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().warning)
+                                                    .child(changes),
+                                            ),
+                                    ),
                             )
                             .when(i != 0, |d| {
                                 d.child(

@@ -127,7 +127,7 @@ fn checkboxes_are_always_visible_and_only_select_matching_paths(cx: &mut TestApp
     checked(cx, &[]);
     click(cx, "clear-filter");
     cx.run_until_parked();
-    cx.update(|_, cx| assert_eq!(view.read(cx).change_entries().len(), 4));
+    cx.update(|_, cx| assert_eq!(view.read(cx).change_rows("").entries.len(), 4));
     click(cx, "check-all-files");
     checked(cx, &["b.txt", "match-a.txt", "match-b.txt"]);
     click(cx, "check-all-files");
@@ -234,7 +234,7 @@ fn changes_filter_and_hunk_scope(cx: &mut TestAppContext) {
     assert_eq!(fs::read_to_string(file).unwrap(), changed);
     cx.update(|_, cx| {
         let s = view.read(cx);
-        assert_eq!(s.change_entries().len(), 3);
+        assert_eq!(s.change_rows("").entries.len(), 3);
         assert_eq!(s.visible_changes(cx).len(), 2);
     });
     click(cx, "scope-staged");
@@ -745,7 +745,7 @@ fn changes_status_filters_intersect_paths_and_limit_actions(cx: &mut TestAppCont
     choose_status(cx, "down down escape");
     cx.update(|_, cx| {
         let s = view.read(cx);
-        assert_eq!(s.change_entries().len(), 4);
+        assert_eq!(s.change_rows("").entries.len(), 4);
         assert_eq!(s.visible_changes(cx).len(), 3);
     });
     for (keys, count, staged) in [
@@ -758,9 +758,9 @@ fn changes_status_filters_intersect_paths_and_limit_actions(cx: &mut TestAppCont
         assert_eq!(cx.debug_bounds("change-filter").unwrap(), search);
         cx.update(|_, cx| {
             let s = view.read(cx);
-            let rows = s.change_entries();
+            let rows = &s.change_rows("").entries;
             assert_eq!(rows.len(), count);
-            assert!(rows.iter().all(|e| e.scope == Some(staged)));
+            assert!(rows.iter().all(|e| e.staged == staged));
             assert!(s.session.accepts(&key));
         });
         assert!(
@@ -797,17 +797,17 @@ fn changes_status_filters_intersect_paths_and_limit_actions(cx: &mut TestAppCont
     choose_status(cx, "down enter");
     cx.update(|_, cx| {
         let s = view.read(cx);
-        assert_eq!(s.change_entries().len(), 4);
+        assert_eq!(s.change_rows("").entries.len(), 4);
         assert_eq!(s.visible_changes(cx).len(), 3);
     });
     choose_status(cx, "down down down enter");
-    cx.update(|_, cx| assert_eq!(view.read(cx).change_entries().len(), 2));
+    cx.update(|_, cx| assert_eq!(view.read(cx).change_rows("").entries.len(), 2));
     choose_status(cx, "down down down enter");
-    cx.update(|_, cx| assert_eq!(view.read(cx).change_entries().len(), 2));
+    cx.update(|_, cx| assert_eq!(view.read(cx).change_rows("").entries.len(), 2));
     choose_status(cx, "down enter");
     cx.update(|_, cx| {
         let s = view.read(cx);
-        assert_eq!(s.change_entries().len(), 4);
+        assert_eq!(s.change_rows("").entries.len(), 4);
         assert_eq!(s.visible_changes(cx).len(), 3);
     });
 }

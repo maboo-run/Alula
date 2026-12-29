@@ -3,6 +3,45 @@ use alula_platform::SettingsStore;
 use std::path::PathBuf;
 
 #[gpui::test]
+fn project_picker_opens_ssh_without_losing_an_unsaved_local_edit(cx: &mut TestAppContext) {
+    let (view, win) = workspace(cx);
+    let repo = test_repo(&view, win);
+    let path = repo.path().join("a.go");
+    let original = std::fs::read(&path).unwrap();
+    click(win, "file-0");
+    poll_until(&view, win, |s| s.content_loaded);
+    click(win, "source-lock");
+    win.simulate_keystrokes("cmd-a");
+    win.simulate_input("local draft");
+    win.run_until_parked();
+    win.update(|_, cx| assert!(view.read(cx).tools.modified));
+    click(win, "add-project");
+    win.update(|_, cx| assert!(view.read(cx).overlay == Overlay::Projects));
+    click(win, "open-ssh");
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.active_ssh, Some(0));
+        assert!(s.tools.modified);
+    });
+    click(win, "project-label-0");
+    win.update(|w, cx| {
+        let s = view.read(cx);
+        assert!(s.active_ssh.is_none() && s.tools.modified);
+        assert_eq!(s.reader.read(cx).value().as_str(), "local draft");
+        assert!(s.reader.read(cx).focus_handle(cx).is_focused(w));
+    });
+    win.simulate_input("!");
+    win.run_until_parked();
+    win.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).reader.read(cx).value().as_str(),
+            "local draft!"
+        )
+    });
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+#[gpui::test]
 fn remove_open_projects_without_losing_tabs_or_readding_on_restore(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let store = SettingsStore::new(dir.path().join("settings.json"));

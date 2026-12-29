@@ -78,6 +78,18 @@ fn welcome_mark() -> impl IntoElement {
         )
 }
 
+pub(super) fn status_bar(cx: &App) -> Div {
+    div()
+        .h(px(28.))
+        .px_3()
+        .flex()
+        .items_center()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+}
+
 pub(super) fn state_button(id: &'static str, active: bool, cx: &App) -> Button {
     Button::new(id)
         .debug_selector(move || id.into())
@@ -752,11 +764,23 @@ impl Workspace {
                     .when(self.selected.is_none(), |d| {
                         d.flex().items_center().justify_center().child(
                             div().text_color(cx.theme().muted_foreground).child(
-                                if matches!(self.page, Page::History | Page::Compare) {
-                                    if self.comparison.loading || self.history_loading {
+                                if matches!(
+                                    self.page,
+                                    Page::History | Page::Compare | Page::Stashes
+                                ) {
+                                    if self.comparison.loading
+                                        || self.history_loading && self.page == Page::History
+                                    {
                                         tr("正在读取差异…").to_owned()
                                     } else if let Some(err) = &self.comparison.error {
                                         err.clone()
+                                    } else if self.page == Page::Stashes {
+                                        if self.selected_stash.is_none() {
+                                            tr("暂无贮藏")
+                                        } else {
+                                            tr("没有变更文件")
+                                        }
+                                        .to_owned()
                                     } else if self.page == Page::Compare {
                                         tr("两个版本没有文件差异").to_owned()
                                     } else if self.history.is_empty() {

@@ -84,6 +84,7 @@ fn stash_preview_reads_saved_untracked_content() {
     let path = Path::new("untracked");
     fs::write(repo.root().join(path), b"saved\n").unwrap();
     repo.stash_save("saved").unwrap();
+    assert!(!repo.root().join(path).exists());
     fs::write(repo.root().join(path), b"current\n").unwrap();
     let stash = &repo.snapshot().unwrap().stashes[0].id;
     let preview = repo.stash_preview(stash, path).unwrap();
@@ -1434,4 +1435,128 @@ fn workbench_tree_metadata_distinguishes_folders_branches_and_detached_heads() {
     assert!(detached.head.is_some());
     assert_eq!(detached.head, entries[0].head);
     repo.remove_worktree(&linked).unwrap();
+}
+
+#[test]
+fn worktree_report_uses_local_ancestry_and_counts_dirty_merged_checkouts() {
+    use alula_core::WorktreeRelation::*;
+    let (_dir, repo) = fixture();
+    let root = repo.root();
+    git(root, &["commit", "--allow-empty", "-qm", "base"]);
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().canonicalize().unwrap().join("from CLI");
+    git(
+        root,
+        &["worktree", "add", "-b", "topic", path.to_str().unwrap()],
+    );
+    let linked = || repo.worktree_report().unwrap().0.pop().unwrap();
+    assert_eq!(linked().relation, Equal("main".into()));
+    fs::write(path.join("file"), "topic").unwrap();
+    git(&path, &["add", "file"]);
+    git(&path, &["commit", "-qm", "topic"]);
+    git(root, &["merge", "--squash", "topic"]);
+    git(root, &["commit", "-qm", "squashed"]);
+    assert_eq!(linked().relation, Unknown);
+    git(root, &["merge", "--no-ff", "-qm", "real ancestry", "topic"]);
+    fs::write(path.join("file"), "edited").unwrap();
+    fs::write(path.join("new"), "new").unwrap();
+    let t = linked();
+    assert_eq!(t.path, path);
+    assert_eq!(t.relation, Merged("main".into()));
+    assert_eq!(t.changes, Some(2));
+    assert!(repo.remove_worktree(&path).is_err());
+    assert!(path.join("new").exists());
+    git(root, &["branch", "-m", "trunk"]);
+    assert_eq!(linked().relation, Merged("trunk".into()));
+    git(root, &["switch", "--detach"]);
+    assert_eq!(linked().relation, Unknown);
+}
+
+#[test]
+fn failed_stash_restore_and_changed_target_preserve_stash() {
+    let (_dir, repo) = fixture();
+    let root = repo.root();
+    let file = root.join("file");
+    fs::write(&file, "base\n").unwrap();
+    git(root, &["add", "file"]);
+    git(root, &["commit", "-qm", "base"]);
+    fs::write(&file, "stash\n").unwrap();
+    repo.stash_save("work").unwrap();
+    let id = repo.stashes().unwrap()[0].id.clone();
+    git(root, &["switch", "-c", "different"]);
+    assert!(repo.restore_stash_to(&id, "main", true).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "base\n");
+    fs::write(&file, "different\n").unwrap();
+    git(root, &["commit", "-qam", "conflict"]);
+    assert!(repo.restore_stash_to(&id, "different", true).is_err());
+    assert_eq!(repo.stashes().unwrap()[0].id, id);
+    assert!(repo.status().unwrap().iter().any(|f| f.conflicted()));
+}
+
+#[test]
+fn stash_lists_index_only_changes_and_prefers_net_worktree_diff() {
+    let (_dir, repo) = fixture();
+    let root = repo.root();
+    for name in ["a", "both", "deleted"] {
+        fs::write(root.join(name), "base\n").unwrap();
+    }
+    git(root, &["add", "."]);
+    repo.commit("base").unwrap();
+    for name in ["a", "both"] {
+        fs::write(root.join(name), "index\n").unwrap();
+    }
+    git(root, &["add", "a", "both"]);
+    git(root, &["restore", "--worktree", "--source=HEAD", "--", "a"]);
+    fs::write(root.join("both"), "worktree\n").unwrap();
+    fs::remove_file(root.join("deleted")).unwrap();
+    fs::write(root.join("new"), "untracked\n").unwrap();
+    git(root, &["stash", "push", "-u"]);
+    let id = &repo.stashes().unwrap()[0].id;
+    let paths = repo.stash_files(id).unwrap();
+    assert_eq!(paths, ["a", "both", "deleted", "new"].map(Path::new));
+    let preview = |name: &str| repo.stash_preview(id, Path::new(name)).unwrap();
+    let staged = preview("a");
+    assert_eq!(staged.old.unwrap(), b"base\n");
+    assert_eq!(staged.new.unwrap(), b"index\n");
+    assert!(!staged.patch.is_empty());
+    assert_eq!(preview("both").new.unwrap(), b"worktree\n");
+    assert_eq!(preview("deleted").new, None);
+    assert_eq!(preview("new").new.unwrap(), b"untracked\n");
+    assert!(repo.status().unwrap().is_empty());
+    repo.stash_apply(id).unwrap();
+    assert_eq!(
+        repo.diff(&DiffTarget::Staged, Path::new("a"))
+            .unwrap()
+            .new
+            .unwrap(),
+        b"index\n"
+    );
+}
+
+#[test]
+fn stash_noop_and_duplicate_removal_are_safe() {
+    let (_dir, repo) = fixture();
+    let root = repo.root();
+    git(root, &["commit", "--allow-empty", "-qm", "base"]);
+    assert!(repo.stash_save("empty").is_err());
+    for name in ["a", "b"] {
+        fs::write(root.join(name), name).unwrap();
+        repo.stash_save("same message").unwrap();
+    }
+    let list = repo.stashes().unwrap();
+    let (b, a) = (&list[0].id, &list[1].id);
+    assert!(repo.stash_save("empty").is_err());
+    assert_eq!(repo.stashes().unwrap().len(), 2);
+    git(root, &["stash", "store", "-m", "A copy", a]);
+    assert!(repo.stash_drop(a).is_err());
+    assert!(repo.stash_pop(a).is_err());
+    assert!(repo.status().unwrap().is_empty());
+    let unchanged = repo.stashes().unwrap();
+    assert_eq!(unchanged.len(), 3);
+    assert_eq!(unchanged[0].message, "A copy");
+    assert_eq!(unchanged[2].id, *a);
+    repo.stash_drop(b).unwrap();
+    assert_eq!(repo.stashes().unwrap().len(), 2);
+    repo.stash_apply(a).unwrap();
+    assert!(root.join("a").exists());
 }

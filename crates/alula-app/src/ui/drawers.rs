@@ -13,12 +13,21 @@ const MIN_HISTORY: f32 = 4. * 48. + 40.;
 #[derive(Clone, Copy)]
 struct Drag {
     outline: bool,
+    stash: bool,
     origin: f32,
     height: f32,
     opened: bool,
     moved: bool,
 }
 impl Drag {
+    fn section(self) -> usize {
+        if self.stash {
+            2
+        } else {
+            usize::from(self.outline)
+        }
+    }
+
     fn target(&mut self, y: f32) -> Option<f32> {
         let distance = self.origin - y;
         self.moved |= distance.abs() >= 5.;
@@ -39,6 +48,8 @@ pub(super) struct Drawers {
     // The Git segment resumes a review. Esc and explicit Changes commands
     // still navigate to their own destinations.
     pub git_return: Option<Page>,
+    pub stash_scroll: UniformListScrollHandle,
+    pub stash_files_scroll: UniformListScrollHandle,
     pub history_scroll: UniformListScrollHandle,
     pub outline_scroll: UniformListScrollHandle,
     pub outline_filter: SharedString,
@@ -60,13 +71,16 @@ pub(super) struct Drawers {
     pub go_token: Arc<AtomicBool>,
     pub go_markers: std::collections::BTreeMap<usize, navigation::GoMarker>,
     pub changes_path: Option<PathBuf>,
+    pub stash_path: Option<PathBuf>,
     pub saved_commit: Option<String>,
     pub history_error: bool,
-    motion: [Transition; 2],
-    fractions: [f32; 2],
+    motion: [Transition; 3],
+    targets: [bool; 3],
+    fractions: [f32; 3],
     last: Instant,
     drag: Option<Drag>,
     rendered: Rc<Cell<f32>>,
+    stash_rendered: Rc<Cell<f32>>,
     pub browsing: bool,
     pub pane_height: f32,
     pub from_list: bool,
@@ -76,6 +90,8 @@ impl Default for Drawers {
         Self {
             resume: None,
             git_return: None,
+            stash_scroll: Default::default(),
+            stash_files_scroll: Default::default(),
             history_scroll: Default::default(),
             outline_scroll: Default::default(),
             outline_filter: Default::default(),
@@ -95,13 +111,16 @@ impl Default for Drawers {
             go_token: Default::default(),
             go_markers: Default::default(),
             changes_path: None,
+            stash_path: None,
             saved_commit: None,
             history_error: false,
-            motion: [Transition::new(false, 185.), Transition::new(false, 185.)],
-            fractions: [0., 0.],
+            motion: std::array::from_fn(|_| Transition::new(false, 185.)),
+            targets: [false; 3],
+            fractions: [0.; 3],
             last: Instant::now(),
             drag: None,
             rendered: Default::default(),
+            stash_rendered: Default::default(),
             browsing: false,
             pane_height: 0.,
             from_list: false,
@@ -118,22 +137,38 @@ impl Drawers {
             .max(BAR)
     }
 
-    pub fn compact_history(&self, height: f32) -> bool {
-        self.pane_height > 0.
-            && self.pane_height - (BAR + height.max(MIN_HISTORY)).min(self.height_limit(false))
-                < 300.
+    fn compact_history(&self, height: f32) -> bool {
+        self.pane_height > 0. && self.pane_height - BAR - height < 300.
     }
 
-    pub fn frame(&mut self, history: bool, outline: bool, reduced: bool, w: &Window) {
-        let dt = self.last.elapsed().as_secs_f64() * 1000.;
-        self.last = Instant::now();
-        for (i, open) in [history, outline].into_iter().enumerate() {
+    pub fn frame(
+        &mut self,
+        history: bool,
+        settings: &Settings,
+        reduced: bool,
+        w: &Window,
+        cx: &App,
+    ) {
+        let now = cx.background_executor().now();
+        let dt = now.saturating_duration_since(self.last).as_secs_f64() * 1000.;
+        self.last = now;
+        let targets = [history, settings.outline_open, settings.stash_open];
+        let dragging = self.drag.filter(|d| d.moved).map(|d| d.section());
+        for (i, open) in targets.into_iter().enumerate() {
+            // Start (or reverse) at the last painted position. Time spent idle
+            // before clicking the header does not belong to the animation.
+            let elapsed = if self.targets[i] == open {
+                dt.min(35.)
+            } else {
+                0.
+            };
             let m = &mut self.motion[i];
-            self.fractions[i] = m.advance(open, dt.min(35.), reduced);
+            self.fractions[i] = m.advance(open, elapsed, reduced || dragging == Some(i));
             if m.running() {
                 w.request_animation_frame()
             }
         }
+        self.targets = targets;
     }
     pub fn filter_outline(&mut self, query: &str) {
         self.pending_symbol = None;
@@ -293,7 +328,9 @@ impl Drawers {
 impl Workspace {
     pub(super) fn remember_git_tab(&mut self) {
         match self.page {
-            Page::History | Page::Compare => self.drawers.git_return = Some(self.page),
+            Page::History | Page::Compare | Page::Stashes => {
+                self.drawers.git_return = Some(self.page)
+            }
             Page::Changes if !self.editing_conflict => {
                 self.drawers.changes_path = self.selected.clone();
                 self.drawers.git_return = self.drawers.browsing.then_some(Page::Changes);
@@ -309,6 +346,7 @@ impl Workspace {
         }
         let page = match self.drawers.git_return {
             Some(Page::History) => Page::History,
+            Some(Page::Stashes) if self.settings.stash_open => Page::Stashes,
             Some(Page::Compare) if self.has_compare_base(&self.comparison.base) => Page::Compare,
             _ => Page::Changes,
         };
@@ -316,7 +354,7 @@ impl Workspace {
         let origin = self.return_page;
         self.nav_with_review(page, Some(w), cx);
         if self.page == page {
-            if matches!(page, Page::History | Page::Compare) {
+            if matches!(page, Page::History | Page::Compare | Page::Stashes) {
                 self.return_page = origin;
             } else if drawer_open {
                 self.open_drawer(false, true, cx);
@@ -582,7 +620,9 @@ impl Workspace {
                 }
                 self.save_settings();
             }
-        } else if self.page == Page::Changes {
+        } else if matches!(self.page, Page::Changes | Page::Stashes) {
+            self.settings.history_open = open;
+            self.save_settings();
             if self.drawers.browsing != open {
                 self.drawers.browsing = open;
                 if open {
@@ -598,12 +638,73 @@ impl Workspace {
                 }
             }
         } else if !open && self.page == Page::History {
+            self.settings.history_open = false;
+            self.save_settings();
             self.nav(self.return_page, cx);
         }
         cx.notify()
     }
     pub(super) fn history_visible(&self) -> bool {
-        self.page == Page::History || (self.page == Page::Changes && self.drawers.browsing)
+        self.page == Page::History
+            || (matches!(self.page, Page::Changes | Page::Stashes) && self.drawers.browsing)
+    }
+    fn toggle_section(&mut self, drag: Drag, open: bool, cx: &mut Context<Self>) {
+        if drag.stash {
+            if !open {
+                self.reveal_stash = false;
+                if self.page == Page::Stashes {
+                    self.nav(Page::Changes, cx);
+                }
+            }
+            self.settings.stash_open = open;
+            self.save_settings();
+            cx.notify();
+        } else {
+            self.open_drawer(drag.outline, open, cx);
+        }
+    }
+
+    // Keep both headers visible. Interpolate between the solo and shared
+    // layouts so opening one list never jumps the other to its final height.
+    fn git_heights(&self, history: f32, stash: f32) -> (f32, f32) {
+        let pane = self.drawers.pane_height;
+        let available = (self.drawers.height_limit(false) - 2. * BAR).max(0.);
+        let shared = if pane > 0. {
+            let files = (pane * 0.36).clamp(149., 320.);
+            available.min((pane - files - 2. * BAR).max(0.))
+        } else {
+            available
+        };
+        let history_height = self.settings.history_height.max(MIN_HISTORY);
+        let stash_height = self.settings.stash_height.clamp(48., 3000.).min(shared);
+        let both_stash = stash_height.min((shared - 100.).max(shared * 0.35));
+        let both_history = history_height.min(shared - both_stash);
+        (
+            history * ((1. - stash) * history_height.min(available) + stash * both_history),
+            stash * ((1. - history) * stash_height + history * both_stash),
+        )
+    }
+
+    fn rendered_git_heights(&self) -> (f32, f32) {
+        let [history, _, stash] = self.drawers.fractions;
+        self.git_heights(history, stash)
+    }
+
+    pub(super) fn compact_git(&self) -> bool {
+        if !self.history_visible() && !self.settings.stash_open {
+            return false;
+        }
+        let (h, s) = self.git_heights(
+            f32::from(self.history_visible()),
+            f32::from(self.settings.stash_open),
+        );
+        self.drawers.compact_history(h + s)
+    }
+
+    pub(super) fn compact_git_layout(&self) -> bool {
+        // A collapse may still be using the space needed by the commit box.
+        let (h, s) = self.rendered_git_heights();
+        self.compact_git() || (h + s > 0. && self.drawers.compact_history(h + s))
     }
     pub(super) fn drag_drawer(&mut self, y: Pixels, release: bool, cx: &mut Context<Self>) {
         let Some(mut drag) = self.drawers.drag else {
@@ -613,46 +714,64 @@ impl Workspace {
         self.drawers.drag = (!release).then_some(drag);
         let Some(value) = target else {
             if release {
-                self.open_drawer(drag.outline, !drag.opened, cx)
+                self.toggle_section(drag, !drag.opened, cx)
             }
             return;
         };
         if value < 65. && release {
-            self.open_drawer(drag.outline, false, cx);
+            self.toggle_section(drag, false, cx);
             return;
         }
         if !drag.opened && value < 10. {
             return;
         }
         let value = value.min(self.drawers.height_limit(drag.outline) - BAR);
-        if drag.outline {
+        if drag.stash {
+            self.settings.stash_height = value.clamp(48., 3000.);
+        } else if drag.outline {
             self.settings.outline_height = value.clamp(105., 900.);
         } else {
             self.settings.history_height = value.clamp(MIN_HISTORY, 3000.);
         }
         if !drag.opened {
-            self.open_drawer(drag.outline, true, cx);
+            self.toggle_section(drag, true, cx);
         }
         if release {
             self.save_settings()
         }
         cx.notify()
     }
-    pub(super) fn drawer(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn drawer(&self, stash: bool, cx: &mut Context<Self>) -> AnyElement {
         let outline = self.page == Page::Code;
-        let rendered = self.drawers.rendered.clone();
+        let [_, outline_fraction, _] = self.drawers.fractions;
+        let rendered = if stash {
+            self.drawers.stash_rendered.clone()
+        } else {
+            self.drawers.rendered.clone()
+        };
         let (title, open, height, count) = if outline {
             (
                 tr("文件大纲"),
                 self.settings.outline_open,
-                self.settings.outline_height,
+                self.settings
+                    .outline_height
+                    .clamp(100., 3000.)
+                    .min(self.drawers.height_limit(true) - BAR)
+                    * outline_fraction,
                 self.drawers.outline.len(),
+            )
+        } else if stash {
+            (
+                tr("贮藏"),
+                self.settings.stash_open,
+                self.rendered_git_heights().1,
+                self.snapshot.as_ref().map_or(0, |s| s.stashes.len()),
             )
         } else {
             (
                 tr("提交历史"),
                 self.history_visible(),
-                self.settings.history_height.max(MIN_HISTORY),
+                self.rendered_git_heights().0,
                 self.history.len(),
             )
         };
@@ -663,7 +782,6 @@ impl Workspace {
         if self.drawers.outline_truncated {
             outline_count.push_str(tr("+ · 已达上限"));
         }
-        let fraction = self.drawers.fractions[usize::from(outline)];
         let extra = if !outline && self.history_more {
             "+"
         } else {
@@ -681,11 +799,7 @@ impl Workspace {
             .overflow_hidden()
             .relative()
             .max_h(relative(if outline { 0.68 } else { 0.82 }))
-            .h(px(BAR
-                + height
-                    .clamp(100., 3000.)
-                    .min(self.drawers.height_limit(outline) - BAR)
-                    * fraction))
+            .h(px(BAR + height))
             .child(
                 canvas(
                     move |rect, _, _| rendered.set((f32::from(rect.size.height) - BAR).max(0.)),
@@ -696,8 +810,12 @@ impl Workspace {
             )
             .child(
                 div()
-                    .debug_selector(|| "drawer".into())
-                    .id("drawer-toggle")
+                    .debug_selector(|| if stash { "stash-drawer" } else { "drawer" }.into())
+                    .id(if stash {
+                        "stash-toggle"
+                    } else {
+                        "drawer-toggle"
+                    })
                     .when(open && outline && self.drawers.outline_truncated, |d| {
                         d.tooltip(|w, cx| {
                             gpui_component::tooltip::Tooltip::new(tr(
@@ -755,7 +873,9 @@ impl Workspace {
                             .truncate()
                             .text_right()
                             .text_color(cx.theme().muted_foreground)
-                            .child(if outline {
+                            .child(if stash {
+                                tf!("{count} 条", "{count}")
+                            } else if outline {
                                 if open { outline_count } else { String::new() }
                             } else {
                                 let branch = if self.history_anchor.is_some() {
@@ -777,7 +897,8 @@ impl Workspace {
                                 }
                             }),
                     )
-                    .when(!outline && open, |d| {
+                    .when(stash, |d| d.children(self.stash_controls(cx)))
+                    .when(!outline && !stash && open, |d| {
                         d.child(
                             Button::new("reload-history")
                                 .ghost()
@@ -795,22 +916,32 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |s, e: &MouseDownEvent, w, _| {
-                            if !outline {
+                            if !outline && !stash {
                                 s.history_focus.focus(w);
                             }
                             s.drawers.drag = Some(Drag {
                                 outline,
+                                stash,
                                 origin: e.position.y.into(),
-                                height: if open { s.drawers.rendered.get() } else { 0. },
+                                height: if stash {
+                                    s.drawers.stash_rendered.get()
+                                } else {
+                                    s.drawers.rendered.get()
+                                },
                                 opened: open,
                                 moved: false,
                             });
                         }),
                     ),
             )
-            .when(fraction > 0., |d| {
+            .when(height > 0., |d| {
                 let content = div().flex().flex_col().flex_1().min_h_0().overflow_hidden();
-                d.child(if outline {
+                d.child(if stash {
+                    content
+                        .relative()
+                        .child(self.stash_rows(cx))
+                        .when(!open, |d| d.child(div().absolute().inset_0().occlude()))
+                } else if outline {
                     content
                         .when(
                             !self.drawers.outline.is_empty()
@@ -1055,8 +1186,10 @@ impl Workspace {
                 return;
             }
             self.selected_commit = Some(c.id.clone());
-            if self.page == Page::Changes {
-                self.drawers.changes_path = self.selected.clone();
+            if matches!(self.page, Page::Changes | Page::Stashes) {
+                if self.page == Page::Changes {
+                    self.drawers.changes_path = self.selected.clone();
+                }
                 self.drawers.from_list = true;
                 self.nav(Page::History, cx);
             } else {
@@ -1065,7 +1198,7 @@ impl Workspace {
         }
     }
     pub(super) fn move_history(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        if self.page == Page::Changes
+        if matches!(self.page, Page::Changes | Page::Stashes)
             && !self.history.is_empty()
             && matches!(key, "home" | "up" | "down" | "enter" | "end")
         {
@@ -1201,18 +1334,19 @@ mod tests {
         };
         assert_eq!(drawers.height_limit(false), 351.);
         assert!(drawers.compact_history(500.));
-        assert!(drawers.compact_history(115.));
+        assert!(drawers.compact_history(super::MIN_HISTORY));
         let tall = super::Drawers {
             pane_height: 740.,
             ..Default::default()
         };
-        assert!(!tall.compact_history(115.));
+        assert!(!tall.compact_history(super::MIN_HISTORY));
     }
 
     #[test]
     fn drag_uses_visible_height_and_returning_to_origin_is_not_a_click() {
         let mut drag = Drag {
             outline: false,
+            stash: false,
             origin: 350.,
             height: 420.,
             opened: true,

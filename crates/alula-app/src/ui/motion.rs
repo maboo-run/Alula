@@ -116,8 +116,7 @@ impl Motion {
         self.pulse = Some(Instant::now());
         self.diff_row = row;
     }
-    pub fn frame(&mut self, visible: bool, reduced: bool, w: &Window) {
-        let now = Instant::now();
+    pub(super) fn sidebar_frame(&mut self, visible: bool, reduced: bool, now: Instant, w: &Window) {
         let dt = if self.visible == visible {
             now.duration_since(self.last).as_secs_f64() * 1000.
         } else {
@@ -126,6 +125,14 @@ impl Motion {
         self.last = now;
         self.visible = visible;
         self.fraction = self.sidebar.advance(visible, dt, reduced);
+        if self.sidebar.running() {
+            w.request_animation_frame();
+        }
+    }
+
+    pub fn frame(&mut self, visible: bool, reduced: bool, w: &Window) {
+        let now = Instant::now();
+        self.sidebar_frame(visible, reduced, now, w);
         let phase = |start: &mut Option<Instant>, ms: f64| {
             if let Some(t) = *start {
                 let x = now.duration_since(t).as_secs_f64() * 1000. / ms;
@@ -138,12 +145,81 @@ impl Motion {
         };
         self.opacity = 0.50 + 0.50 * phase(&mut self.sheet, 150.);
         self.emphasis = 1. - phase(&mut self.pulse, 600.);
-        if self.sidebar.running() || self.sheet.is_some() || self.pulse.is_some() {
+        if self.sheet.is_some() || self.pulse.is_some() {
             w.request_animation_frame();
         }
     }
+
+    pub(super) fn panels(
+        &self,
+        id: &'static str,
+        width: f32,
+        sidebar: AnyElement,
+        body: AnyElement,
+        cx: &App,
+        on_resize: impl Fn(f32, &mut App) + 'static,
+    ) -> AnyElement {
+        let panel = |content: AnyElement| {
+            div()
+                .size_full()
+                .p(px(3.))
+                .bg(cx.theme().muted)
+                .child(
+                    div()
+                        .size_full()
+                        .rounded_lg()
+                        .overflow_hidden()
+                        .bg(cx.theme().background)
+                        .child(content),
+                )
+                .into_any_element()
+        };
+        let sidebar = panel(sidebar);
+        let body = panel(body);
+        let min = 230.;
+        let max = 480.;
+        let width = width.clamp(min, max);
+        let fraction = self.fraction;
+        if fraction == 1. && self.visible {
+            return h_resizable(id)
+                .child(
+                    resizable_panel()
+                        .size(px(width))
+                        .size_range(px(min)..px(max))
+                        .child(sidebar),
+                )
+                .child(resizable_panel().child(body))
+                .on_resize(move |state, _, cx| {
+                    if let Some(w) = state.read(cx).sizes().first().copied() {
+                        on_resize(f32::from(w).clamp(min, max), cx);
+                    }
+                })
+                .into_any_element();
+        }
+        div()
+            .flex()
+            .size_full()
+            .overflow_hidden()
+            .when(fraction > 0., |d| {
+                d.child(
+                    div()
+                        .h_full()
+                        .w(px(width * fraction))
+                        .flex_shrink_0()
+                        .overflow_hidden()
+                        .child(div().w(px(width)).h_full().opacity(fraction).child(sidebar)),
+                )
+            })
+            .child(div().flex_1().min_w_0().h_full().child(body))
+            .into_any_element()
+    }
 }
 impl Workspace {
+    pub(super) fn reduced_motion(&self) -> bool {
+        // Virtual windows use only their own preferences, independent of the host.
+        self.settings.reduced_motion || (!cfg!(test) && alula_platform::prefers_reduced_motion())
+    }
+
     pub(super) fn sidebar_visible(&self) -> bool {
         !self.settings.sidebar_collapsed && (!self.reading_expanded || self.page == Page::Settings)
     }
@@ -178,82 +254,27 @@ impl Workspace {
         transfer: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let panel = |content: AnyElement| {
-            div()
-                .size_full()
-                .p(px(3.))
-                .bg(cx.theme().muted)
-                .child(
-                    div()
-                        .size_full()
-                        .rounded_lg()
-                        .overflow_hidden()
-                        .bg(cx.theme().background)
-                        .child(content),
-                )
-                .into_any_element()
-        };
-        let sidebar = panel(sidebar);
-        let body = panel(body);
-        let stash = !transfer && self.page == Page::Stashes;
-        let (motion, width) = if transfer {
-            (&self.transfer_motion, self.settings.transfer_sidebar_width)
-        } else {
-            (&self.motion, self.settings.sidebar_width)
-        };
-        let width = width.clamp(230., 480.) + if stash { 200. } else { 0. };
-        let fraction = motion.fraction;
-        if fraction == 1. && motion.visible {
-            let view = cx.entity().downgrade();
-            let min = if stash { 430. } else { 230. };
-            let max = if stash { 680. } else { 480. };
-            return h_resizable(if transfer {
-                "transfer-content"
-            } else if stash {
-                "stash-content"
-            } else {
-                "main-content"
-            })
-            .child(
-                resizable_panel()
-                    .size(px(width))
-                    .size_range(px(min)..px(max))
-                    .child(sidebar),
+        let (motion, id, width) = if transfer {
+            (
+                &self.transfer_motion,
+                "transfer-content",
+                self.settings.transfer_sidebar_width,
             )
-            .child(resizable_panel().child(body))
-            .on_resize(move |state, _, cx| {
-                if let Some(w) = state.read(cx).sizes().first().copied() {
-                    let _ = view.update(cx, |s, cx| {
-                        let width =
-                            (f32::from(w) - if stash { 200. } else { 0. }).clamp(230., 480.);
-                        if transfer {
-                            s.settings.transfer_sidebar_width = width;
-                        } else {
-                            s.settings.sidebar_width = width;
-                        }
-                        s.save_settings();
-                        cx.notify()
-                    });
+        } else {
+            (&self.motion, "main-content", self.settings.sidebar_width)
+        };
+        let view = cx.weak_entity();
+        motion.panels(id, width, sidebar, body, cx, move |width, cx| {
+            let _ = view.update(cx, |s, cx| {
+                if transfer {
+                    s.settings.transfer_sidebar_width = width;
+                } else {
+                    s.settings.sidebar_width = width;
                 }
-            })
-            .into_any_element();
-        }
-        div()
-            .flex()
-            .size_full()
-            .overflow_hidden()
-            .when(fraction > 0., |d| {
-                d.child(
-                    div()
-                        .h_full()
-                        .w(px(width * fraction))
-                        .flex_shrink_0()
-                        .overflow_hidden()
-                        .child(div().w(px(width)).h_full().opacity(fraction).child(sidebar)),
-                )
-            })
-            .child(div().flex_1().min_w_0().h_full().child(body))
-            .into_any_element()
+                s.save_settings();
+                cx.notify();
+            });
+        })
     }
 
     pub(super) fn new_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {

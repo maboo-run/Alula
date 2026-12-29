@@ -2,6 +2,7 @@ use super::*;
 use alula_platform::i18n::tr;
 use alula_platform::tf;
 mod hover;
+mod paint;
 mod scroll;
 mod selection;
 mod wrap;
@@ -62,6 +63,10 @@ impl Workspace {
             _ => (tr("修改前").into(), tr("修改后").into()),
         };
         let rows = self.rows.clone();
+        self.display
+            .cache
+            .borrow_mut()
+            .begin(&rows, self.settings.font_size, cx.theme());
         let count = self.display.row_count();
         let view = cx.weak_entity();
         div()
@@ -152,7 +157,7 @@ impl Workspace {
                 uniform_list(
                     "diff-rows",
                     count,
-                    cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                    cx.processor(move |s, range: std::ops::Range<usize>, w, cx| {
                         s.display.clear_layouts();
                         range
                             .map(|i| {
@@ -168,6 +173,7 @@ impl Workspace {
                                     s.display.band(row, i, side, changed),
                                     s.settings.font_size,
                                     s.file_find_visible.then_some(&s.matches),
+                                    w,
                                     cx,
                                 );
                                 div()
@@ -288,9 +294,9 @@ impl Display {
         &self,
         row: &DiffRow,
         side: Option<bool>,
-        changed: bool,
         font: f32,
         visual: usize,
+        w: &Window,
         cx: &mut Context<Workspace>,
     ) -> Vec<AnyElement> {
         self.paint_cells(
@@ -298,12 +304,13 @@ impl Display {
                 visual,
                 row,
                 side,
-                changed,
+                changed: row.kind != alula_code::DiffKind::Equal,
                 spans: None,
                 continuation: false,
             },
             font,
             None,
+            w,
             cx,
         )
     }
@@ -312,6 +319,7 @@ impl Display {
         band: Band<'_>,
         font: f32,
         matches: Option<&find::Matches>,
+        w: &Window,
         cx: &mut Context<Workspace>,
     ) -> Vec<AnyElement> {
         let row = band.row;
@@ -327,8 +335,8 @@ impl Display {
                 let span = band.span(left);
                 let base = span.start;
                 let line = line.filter(|_| !band.continuation || !span.is_empty());
-                let (cell, layout) = self.cell(line, &band, left, font, matches, cx);
-                let placed = line.map(|_| hover::CellLayout {
+                let (cell, layout) = self.cell(&band, left, font, matches, w, cx);
+                let placed = layout.map(|layout| hover::CellLayout {
                     visual: band.visual,
                     left,
                     span,
@@ -434,13 +442,18 @@ impl Display {
     }
     fn cell(
         &self,
-        line: Option<&alula_code::DiffLine>,
         band: &Band<'_>,
         left: bool,
         font: f32,
         matches: Option<&find::Matches>,
+        w: &Window,
         cx: &App,
-    ) -> (Div, TextLayout) {
+    ) -> (Div, Option<Rc<paint::Line>>) {
+        let span = band.span(left);
+        let line = if left { &band.row.old } else { &band.row.new };
+        let line = line
+            .as_ref()
+            .filter(|_| !band.continuation || !span.is_empty());
         let changed = band.changed;
         let bg = if changed {
             change_background(left)
@@ -451,66 +464,52 @@ impl Display {
                 .editor_background
                 .unwrap_or(cx.theme().background)
         };
-        let marker = if self.unified && changed && !band.continuation {
-            if left { "−" } else { "+" }
-        } else {
-            ""
-        };
-        let number = |old: bool| {
-            let value = band.number(old);
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_right()
-                .pr_1()
-                .when_some(value, |d, n| {
-                    d.debug_selector(|| format!("{}-number-{n}", if old { "old" } else { "new" }))
-                })
-                .child(value.map(|n| n.to_string()).unwrap_or_default())
-        };
+        let numbers = self.number_width(font);
+        let gutter = self.gutter_width(font);
         let side = usize::from(!left);
         let author = self
             .authors
             .as_ref()
             .and_then(|a| line.map(|l| a.label(side, l.number, cx.theme().is_dark())));
         let offset = self.offset.get();
-        let span = band.span(left);
-        let text = line
-            .map(|l| l.text[span.clone()].to_owned())
-            .unwrap_or_default();
-        let muted;
-        let line = if let Some(l) = line
-            && !changed
-            && !l.changed.is_empty()
-        {
-            muted = alula_code::DiffLine {
-                changed: vec![],
-                ..l.clone()
+        let selected = line.and_then(|l| {
+            self.selection
+                .span((!self.unified).then_some(left), band.visual, l.text.len())
+        });
+        let highlighted = selected
+            .as_ref()
+            .is_some_and(|r| r.start.max(span.start) < r.end.min(span.end));
+        let matches = matches.filter(|m| m.has_diff_row(band.visual));
+        let build = || {
+            let text = line.map_or("", |l| &l.text[span.clone()]);
+            let muted;
+            let line = if let Some(l) = line
+                && !changed
+                && !l.changed.is_empty()
+            {
+                muted = alula_code::DiffLine {
+                    changed: vec![],
+                    ..l.clone()
+                };
+                Some(&muted)
+            } else {
+                line
             };
-            Some(&muted)
-        } else {
-            line
-        };
-        let styles = line
-            .into_iter()
-            .flat_map(|l| crate::palette::diff_styles(l, left, cx.theme()));
-        let marks = line
-            .zip(matches)
-            .into_iter()
-            .flat_map(|(l, m)| m.diff_styles(l, left));
-        let clip = |(r, style): (std::ops::Range<usize>, HighlightStyle)| {
-            let a = r.start.max(span.start);
-            let b = r.end.min(span.end);
-            (a < b).then(|| (a - span.start..b - span.start, style))
-        };
-        let mut highlights =
-            find::with_match_tints(styles.filter_map(clip), marks.filter_map(clip));
-        let selected = line
-            .and_then(|l| {
-                self.selection
-                    .span((!self.unified).then_some(left), band.visual, l.text.len())
-            })
-            .and_then(|range| {
+            let styles = line
+                .into_iter()
+                .flat_map(|l| crate::palette::diff_styles(l, left, cx.theme()));
+            let marks = line
+                .zip(matches)
+                .into_iter()
+                .flat_map(|(l, m)| m.diff_styles(l, left));
+            let clip = |(r, style): (std::ops::Range<usize>, HighlightStyle)| {
+                let a = r.start.max(span.start);
+                let b = r.end.min(span.end);
+                (a < b).then(|| (a - span.start..b - span.start, style))
+            };
+            let mut highlights =
+                find::with_match_tints(styles.filter_map(clip), marks.filter_map(clip));
+            if let Some(mark) = selected.and_then(|range| {
                 clip((
                     range,
                     HighlightStyle {
@@ -518,53 +517,89 @@ impl Display {
                         ..Default::default()
                     },
                 ))
-            });
-        let highlighted = selected.is_some();
-        if let Some(mark) = selected {
-            highlights = find::with_match_tints(highlights.into_iter(), std::iter::once(mark));
-        }
-        let styled = StyledText::new(text).with_highlights(highlights);
-        let layout = styled.layout().clone();
+            }) {
+                highlights = find::with_match_tints(highlights.into_iter(), std::iter::once(mark));
+            }
+            paint::Line::new(text, highlights, font, w, cx.theme())
+        };
+        // A blank continuation on the shorter side is only padding. It must
+        // not share or reposition the hit box for a real empty line.
+        let layout = line.map(|_| {
+            if self.target.is_some() && !highlighted && matches.is_none() {
+                self.cache
+                    .borrow_mut()
+                    .get((band.visual, left, span.clone()), build)
+            } else {
+                Rc::new(build())
+            }
+        });
         let cell = div()
-            .flex()
+            .relative()
             .w(relative(if self.unified { 1. } else { 0.5 }))
             .flex_shrink_0()
             .h_full()
             .min_w_0()
             .overflow_hidden()
             .bg(bg)
-            .text_color(
-                cx.theme()
-                    .highlight_theme
-                    .style
-                    .editor_foreground
-                    .unwrap_or(cx.theme().foreground),
-            )
+            .line_height(px(font + 9.))
             .border_r_1()
             .border_color(cx.theme().border)
-            .font_family(cx.theme().mono_font_family.clone())
-            .text_size(px(font))
-            .child(
-                div()
-                    .w(px(self.number_width(font)))
-                    .whitespace_nowrap()
-                    .flex_shrink_0()
-                    .text_right()
-                    .pr_1()
-                    .text_color(cx.theme().muted_foreground)
-                    .flex()
-                    .when(self.unified, |d| {
-                        d.child(number(true))
-                            .child(div().w(px(1.)).h_full().bg(cx.theme().border))
-                            .child(number(false))
-                            .child(div().w(px(font)).child(marker))
-                    })
-                    .when(!self.unified, |d| d.child(number(left))),
+            .when_else(
+                self.unified,
+                |d| {
+                    let half = (numbers - font - 1.) / 2.;
+                    let marker = if changed && !band.continuation {
+                        if left { "−" } else { "+" }
+                    } else {
+                        ""
+                    };
+                    let number = |old: bool| {
+                        let value = band.number(old);
+                        div()
+                            .absolute()
+                            .left(px(if old { 0. } else { half + 1. }))
+                            .w(px(half))
+                            .h_full()
+                            .when_some(value, |d, n| {
+                                d.debug_selector(|| {
+                                    format!("{}-number-{n}", if old { "old" } else { "new" })
+                                })
+                            })
+                            .child(paint::number(value, font, half))
+                    };
+                    d.child(number(true))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(half))
+                                .w(px(1.))
+                                .h_full()
+                                .bg(cx.theme().border),
+                        )
+                        .child(number(false))
+                        .when(!marker.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .left(px(numbers - font))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(px(font))
+                                    .child(marker),
+                            )
+                        })
+                },
+                |d| d.child(paint::number(band.number(left), font, numbers)),
             )
             .when_some(author, |d, (who, tint)| {
                 d.child(
                     div()
                         .debug_selector(|| format!("author-{side}"))
+                        .absolute()
+                        .left(px(numbers))
+                        .h_full()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_size(px(font))
                         .w(px(gutter::author_width(font)))
                         .when_some(tint, |d, color| d.bg(color))
                         .pr_2()
@@ -578,27 +613,20 @@ impl Display {
                         }),
                 )
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_hidden()
-                    .relative()
-                    .when(line.is_some(), |d| d.cursor_text())
-                    .when_some(line.filter(|_| highlighted), |d, l| {
-                        d.debug_selector(|| format!("diff-selection-{side}-{}", l.number))
-                    })
-                    .child(
-                        div()
-                            .absolute()
-                            .debug_selector(|| format!("text-{side}"))
-                            .left(px(-offset))
-                            .top_0()
-                            .whitespace_nowrap()
-                            .child(styled),
-                    ),
-            );
+            .when_some(layout.as_ref(), |d, line_view| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(gutter - offset))
+                        .right_0()
+                        .h_full()
+                        .debug_selector(|| format!("text-{side}"))
+                        .when_some(line.filter(|_| highlighted), |d, l| {
+                            d.debug_selector(|| format!("diff-selection-{side}-{}", l.number))
+                        })
+                        .child(line_view.view(offset)),
+                )
+            });
         (cell, layout)
     }
 }
@@ -710,7 +738,8 @@ impl Workspace {
         cx.notify();
     }
     pub(super) fn review_readonly(&self) -> bool {
-        self.sidebar_review.verifying
+        self.page == Page::Stashes
+            || self.sidebar_review.verifying
             || (self.is_diff_view()
                 && (self.settings.ignore_whitespace || self.preview_left.is_some()))
     }
@@ -774,17 +803,14 @@ impl Workspace {
             && !self.review.ranges.is_empty()
             && !self.settings.ignore_whitespace;
         let rollback = !self.staged
-            && self.snapshot.as_ref().is_some_and(|snap| {
-                snap.changes.iter().any(|c| {
-                    Some(&c.path) == self.selected.as_ref() && c.worktree == 'M' && !c.conflicted()
-                })
-            });
+            && self.page == Page::Changes
+            && self
+                .selected_changes()
+                .any(|c| c.worktree == 'M' && !c.conflicted());
         let partial = self.page == Page::Changes
-            && self.snapshot.as_ref().is_some_and(|snap| {
-                snap.changes.iter().any(|c| {
-                    Some(&c.path) == self.selected.as_ref() && c.in_scope(false) && c.in_scope(true)
-                })
-            });
+            && self
+                .selected_changes()
+                .any(|c| c.in_scope(false) && c.in_scope(true));
         bar.child(
             Button::new("previous-change")
                 .small()
@@ -1084,6 +1110,7 @@ impl Workspace {
 use std::{cell::Cell, rc::Rc};
 #[derive(Default)]
 pub(super) struct Display {
+    cache: std::cell::RefCell<paint::Cache>,
     selection: Rc<selection::Selection>,
     painted_y: Rc<Cell<Option<Pixels>>>,
     pub coloring: bool,
@@ -1130,6 +1157,7 @@ impl Display {
     }
     pub fn project(&mut self, rows: &[DiffRow], visible: &[bool], unified: bool) {
         self.unified = unified;
+        self.cache = Default::default();
         self.wrap = Default::default();
         self.selected_line.set(None);
         self.offset = Default::default();

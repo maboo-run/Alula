@@ -818,17 +818,18 @@ impl Workspace {
                 uniform_list(
                     "transfer-diff",
                     state.display.rows.len(),
-                    cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
+                    cx.processor(|s, range: std::ops::Range<usize>, w, cx| {
                         s.remote.display.clear_layouts();
                         range
                             .filter_map(|i| {
                                 let (index, side) = s.remote.display.rows[i];
                                 let r = s.remote.diff.as_ref()?.get(index)?;
-                                let changed = r.kind != alula_code::DiffKind::Equal;
                                 Some(
-                                    div().flex().h(px(22.)).w_full().children(
-                                        s.remote.display.cells(r, side, changed, 12., i, cx),
-                                    ),
+                                    div()
+                                        .flex()
+                                        .h(px(22.))
+                                        .w_full()
+                                        .children(s.remote.display.cells(r, side, 12., i, w, cx)),
                                 )
                             })
                             .collect::<Vec<_>>()

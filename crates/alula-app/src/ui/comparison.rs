@@ -266,7 +266,7 @@ impl Workspace {
         self.rebuild_review_tree(cx);
         self.show_cached_diff(path, file, authors, w, cx);
         self.drawers
-            .frame(self.history_visible(), self.settings.outline_open, true, w);
+            .frame(self.history_visible(), &self.settings, true, w, cx);
         if self.page == Page::Compare {
             self.check_comparison(cx);
         }

@@ -13,6 +13,8 @@ pub(super) enum ProjectList {
 impl Workspace {
     pub(super) fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let narrow = window.viewport_size().width < px(1080.);
+        let remote = self.current_ssh();
+        let sidebar = remote.map_or_else(|| self.sidebar_visible(), |b| !b.read(cx).sidebar_hidden);
         let controls = div()
             .debug_selector(|| "workspace-toolbar".into())
             .w_full()
@@ -35,19 +37,23 @@ impl Workspace {
                     .small()
                     .tooltip(self.shortcut_runtime.hint(
                         "sidebar",
-                        if self.sidebar_visible() {
+                        if sidebar {
                             tr("收起侧栏")
                         } else {
                             tr("展开侧栏")
                         },
                     ))
                     .on_click(cx.listener(|s, _, _, cx| {
-                        s.toggle_sidebar(cx);
+                        if let Some(b) = s.current_ssh() {
+                            b.update(cx, |b, cx| b.toggle_sidebar(cx))
+                        } else {
+                            s.toggle_sidebar(cx);
+                        }
                     })),
             )
             // Keep the project tabs in place while the new root is loading.
             .when(self.page == Page::Code && self.root.is_some(), |d| {
-                let ready = self.project_ready() && self.content_loaded;
+                let ready = remote.is_none() && self.project_ready() && self.content_loaded;
                 d.child(
                     div().flex().flex_shrink_0().children(
                         [
@@ -82,7 +88,33 @@ impl Workspace {
                     ),
                 )
             })
-            .child(self.project_tabs(cx))
+            .child(self.project_tabs(cx));
+        let controls = if remote.is_none() {
+            self.local_actions(controls, narrow, cx)
+        } else {
+            controls
+        };
+        if cfg!(target_os = "macos") {
+            div()
+                .flex_shrink_0()
+                .bg(cx.theme().background)
+                .border_b_1()
+                .border_color(cx.theme().title_bar_border)
+                .h(px(45.))
+                .pl(if window.is_fullscreen() {
+                    px(0.)
+                } else {
+                    px(88.)
+                })
+                .child(controls)
+                .into_any_element()
+        } else {
+            controls.into_any_element()
+        }
+    }
+
+    fn local_actions(&self, controls: Div, narrow: bool, cx: &mut Context<Self>) -> Div {
+        controls
             .when(
                 matches!(
                     self.page,
@@ -203,24 +235,6 @@ impl Workspace {
                         s.nav(page, cx);
                     })),
             )
-            .into_any_element();
-        if cfg!(target_os = "macos") {
-            div()
-                .flex_shrink_0()
-                .bg(cx.theme().background)
-                .border_b_1()
-                .border_color(cx.theme().title_bar_border)
-                .h(px(45.))
-                .pl(if window.is_fullscreen() {
-                    px(0.)
-                } else {
-                    px(88.)
-                })
-                .child(controls)
-                .into_any_element()
-        } else {
-            controls
-        }
     }
     pub(super) fn remove_recent_button(
         &self,
@@ -255,7 +269,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let p = path.to_owned();
-        let active = self.root.as_deref() == Some(path);
+        let active = self.active_ssh.is_none() && self.root.as_deref() == Some(path);
         let kind = match list {
             ProjectList::Welcome => "start-recent",
             ProjectList::Recent => "recent",
@@ -390,32 +404,49 @@ impl Workspace {
             )
             .child(div().h(px(1.)).mx_2().bg(cx.theme().border))
             .child(
-                Button::new("add-repository")
-                    .debug_selector(|| "add-repository".into())
-                    .w_full()
-                    .text_color(cx.theme().primary)
-                    .icon(IconName::Plus)
-                    .label(tr("打开文件夹或文件…"))
-                    .when_some(self.shortcut_runtime.open_path_shortcut(), |b, key| {
-                        b.tooltip(tf!(
-                            "也可按 {} 输入路径",
-                            "Or press {} to enter a path",
-                            crate::shortcuts::label(key)
-                        ))
-                    })
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.close_overlay(w, cx);
-                        s.choose_repository(w, cx)
-                    })),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new("add-repository")
+                            .debug_selector(|| "add-repository".into())
+                            .flex_1()
+                            .text_color(cx.theme().primary)
+                            .icon(IconName::Plus)
+                            .label(tr("打开文件夹或文件…"))
+                            .when_some(self.shortcut_runtime.open_path_shortcut(), |b, key| {
+                                b.tooltip(tf!(
+                                    "也可按 {} 输入路径",
+                                    "Or press {} to enter a path",
+                                    crate::shortcuts::label(key)
+                                ))
+                            })
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                s.close_overlay(w, cx);
+                                s.choose_repository(w, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("open-ssh")
+                            .debug_selector(|| "open-ssh".into())
+                            .flex_1()
+                            .text_color(cx.theme().primary)
+                            .icon(ssh_host_icon())
+                            .label(tr("打开 SSH 主机…"))
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|s, _, w, cx| s.open_ssh(w, cx))),
+                    ),
             )
             .into_any_element()
     }
     pub(super) fn sidebar_tab(&self) -> Option<usize> {
         match self.page {
             Page::Code => Some(usize::from(self.reading.bookmarks)),
-            Page::Changes | Page::History | Page::Compare => Some(2),
+            Page::Changes | Page::History | Page::Compare | Page::Stashes => Some(2),
             _ => None,
         }
     }
@@ -532,6 +563,7 @@ impl Workspace {
         match self.page {
             Page::Code => &self.filter,
             Page::Changes => &self.changes_filter,
+            Page::Stashes => &self.stash_filter,
             _ => &self.review_filter,
         }
     }
@@ -539,37 +571,26 @@ impl Workspace {
     pub(super) fn file_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let title = if self.page == Page::Code {
             tr("项目文件")
+        } else if self.page == Page::Stashes {
+            tr("贮藏文件")
         } else {
             tr("变更文件")
         };
-        let entries: Vec<TreeEntry> = if self.page == Page::Changes {
-            self.change_entries()
-        } else {
-            Vec::new()
-        };
         let input = self.active_path_filter();
         let filter = self.path_filter(&input.read(cx).value());
-        let entries = if self.page == Page::Changes && !filter.is_empty() {
-            entries
-                .into_iter()
-                .filter(|e| e.path.to_string_lossy().to_lowercase().contains(&filter))
-                .collect()
-        } else {
-            entries
-        };
         let entries = if self.page == Page::Code {
             self.tree.clone()
-        } else if self.page != Page::Changes {
-            self.comparison.tree.clone()
         } else {
-            Arc::new(entries)
+            self.comparison.tree.clone()
         };
-        let changes = (self.page == Page::Changes).then(|| self.sidebar_review.rows(&entries));
-        let count = changes.as_ref().map_or(entries.len(), Vec::len);
+        let changes = (self.page == Page::Changes).then(|| self.change_rows(&filter));
+        let count = changes
+            .as_ref()
+            .map_or(entries.len(), |list| list.rows.len());
         let view = cx.weak_entity();
         let measured = self.drawers.pane_height;
-        let compact =
-            self.history_visible() && self.drawers.compact_history(self.settings.history_height);
+        let compact = matches!(self.page, Page::Changes | Page::History | Page::Stashes)
+            && self.compact_git_layout();
         let pane = div()
             .debug_selector(|| "sidebar-pane".into())
             .relative()
@@ -608,6 +629,10 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .when(
+                self.page == Page::Stashes && (!compact || self.drawers.pane_height >= 690.),
+                |d| d.child(self.stash_card(cx)),
+            )
             .when(self.page == Page::History && !compact, |d| {
                 d.child(self.commit_card(cx))
             })
@@ -643,8 +668,8 @@ impl Workspace {
                             )
                         }))
                     })
-                    .when(self.page == Page::Changes, |d| {
-                        d.child(self.file_actions(cx))
+                    .when_some(changes.as_ref(), |d, list| {
+                        d.child(self.file_actions(list.visible, cx))
                     })
                     .when(self.page == Page::Code, |d| {
                         d.child(
@@ -819,19 +844,13 @@ impl Workspace {
                     cx.processor(move |s, range: std::ops::Range<usize>, _w, cx| {
                         range
                             .map(|i| {
-                                if let Some(rows) = &changes {
-                                    return match rows[i] {
+                                if let Some(list) = &changes {
+                                    return match list.rows[i] {
                                         git_sidebar::ChangeRow::Header { staged, count } => {
                                             s.change_header(staged, count, cx)
                                         }
                                         git_sidebar::ChangeRow::File(index) => {
-                                            let entry = &entries[index];
-                                            s.change_row(
-                                                index,
-                                                entry.path.clone(),
-                                                entry.scope == Some(true),
-                                                cx,
-                                            )
+                                            s.change_row(index, list.entries[index], cx)
                                         }
                                     };
                                 }
@@ -1156,6 +1175,8 @@ impl Workspace {
                         list,
                         if self.page == Page::Code {
                             &self.reading.tree_scroll
+                        } else if self.page == Page::Stashes {
+                            &self.drawers.stash_files_scroll
                         } else {
                             &self.review_scroll
                         },
@@ -1169,8 +1190,15 @@ impl Workspace {
             });
         pane.child(body)
             .when(
-                matches!(self.page, Page::Code | Page::Changes | Page::History),
-                |d| d.child(self.drawer(cx)),
+                matches!(
+                    self.page,
+                    Page::Code | Page::Changes | Page::History | Page::Stashes
+                ),
+                |d| d.child(self.drawer(false, cx)),
+            )
+            .when(
+                matches!(self.page, Page::Changes | Page::History | Page::Stashes),
+                |d| d.child(self.drawer(true, cx)),
             )
             .into_any_element()
     }
@@ -1185,6 +1213,8 @@ impl Workspace {
         self.rebuild_active_tree(cx);
         let (tree, scroll) = if self.page == Page::Code {
             (&self.tree, &self.reading.tree_scroll)
+        } else if self.page == Page::Stashes {
+            (&self.comparison.tree, &self.drawers.stash_files_scroll)
         } else {
             (&self.comparison.tree, &self.review_scroll)
         };
@@ -1235,7 +1265,7 @@ impl Workspace {
         }
     }
     pub(super) fn rebuild_review_tree(&mut self, cx: &App) {
-        let query = self.path_filter(&self.review_filter.read(cx).value());
+        let query = self.path_filter(&self.active_path_filter().read(cx).value());
         self.comparison.tree =
             tree_entries(&self.compared_files, &self.comparison.expanded, &query);
     }
@@ -1334,7 +1364,6 @@ fn tree_entries(
                 depth: path.components().count().saturating_sub(1),
                 path: path.to_owned(),
                 directory,
-                scope: None,
             })
             .collect(),
     )

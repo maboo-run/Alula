@@ -101,22 +101,33 @@ impl Drop for TreeInfo {
         }
     }
 }
+
+pub(super) fn file_tooltip(
+    mut path: String,
+    bytes: Option<u64>,
+    modified: Option<chrono::DateTime<chrono::Local>>,
+) -> String {
+    if let Some(bytes) = bytes {
+        let size = match bytes {
+            0..1024 => format!("{bytes} B"),
+            1024..1048576 => format!("{:.1} KiB", bytes as f64 / 1024.),
+            _ => format!("{:.1} MiB", bytes as f64 / 1048576.),
+        };
+        path.push_str("  ·  ");
+        path.push_str(&size);
+    }
+    if let Some(modified) = modified {
+        path.push_str(&format!("  ·  {}", modified.format("%Y-%m-%d %H:%M")));
+    }
+    path
+}
+
 impl TreeInfo {
     pub fn tooltip(&self, path: &Path) -> String {
-        let Some((time, bytes)) = self.entries.get(path) else {
+        let Some(&(time, bytes)) = self.entries.get(path) else {
             return path.display().to_string();
         };
-        let modified: chrono::DateTime<chrono::Local> = (*time).into();
-        let size = match *bytes {
-            0..1024 => format!("{bytes} B"),
-            1024..1048576 => format!("{:.1} KiB", *bytes as f64 / 1024.),
-            _ => format!("{:.1} MiB", *bytes as f64 / 1048576.),
-        };
-        format!(
-            "{}  ·  {size}  ·  {}",
-            path.display(),
-            modified.format("%Y-%m-%d %H:%M")
-        )
+        file_tooltip(path.display().to_string(), Some(bytes), Some(time.into()))
     }
 
     pub fn rows(
@@ -187,7 +198,6 @@ impl TreeInfo {
                     path: path.to_owned(),
                     depth,
                     directory,
-                    scope: None,
                     label,
                 });
                 if !directory || (query.is_empty() && !expanded.contains(path)) {

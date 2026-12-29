@@ -5,6 +5,7 @@ use alula_core::Change;
 use alula_platform::i18n::tr;
 use alula_platform::tf;
 use gpui_component::menu::ContextMenuExt;
+use std::cell::RefCell;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Status {
@@ -61,8 +62,9 @@ fn change_paths(c: &Change, staged: bool) -> impl Iterator<Item = &PathBuf> {
 pub(super) struct Review {
     status: Status,
     collapsed: [bool; 2],
+    rows: RefCell<Option<Arc<ChangeRows>>>,
     changed_folders: BTreeSet<PathBuf>,
-    file_marks: std::collections::HashMap<PathBuf, char>,
+    file_marks: std::collections::HashMap<PathBuf, (char, Option<usize>)>,
     pub query: SharedString,
     pub checked: BTreeSet<PathBuf>,
     selection_expired: bool,
@@ -76,22 +78,78 @@ pub(super) enum ChangeRow {
     File(usize),
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ChangeEntry {
+    change: usize,
+    original: bool,
+    pub staged: bool,
+}
+
+// Keep only indices into this project's snapshot. Partial changes have two
+// review surfaces, and each side of a rename is independently searchable.
+pub(super) struct ChangeRows {
+    status: Status,
+    collapsed: [bool; 2],
+    staged_first: bool,
+    filter: String,
+    pub entries: Vec<ChangeEntry>,
+    pub rows: Vec<ChangeRow>,
+    pub visible: usize,
+}
+
 impl Review {
-    pub fn rows(&self, entries: &[TreeEntry]) -> Vec<ChangeRow> {
-        let mut rows = Vec::with_capacity(entries.len() + 2);
-        let mut start = 0;
-        for group in entries.chunk_by(|a, b| a.scope == b.scope) {
-            let staged = group[0].scope == Some(true);
-            rows.push(ChangeRow::Header {
-                staged,
-                count: group.len(),
-            });
-            if !self.collapsed[usize::from(staged)] {
-                rows.extend((start..start + group.len()).map(ChangeRow::File));
-            }
-            start += group.len();
+    fn rows(&self, changes: &[Change], staged_first: bool, filter: &str) -> Arc<ChangeRows> {
+        let mut cache = self.rows.borrow_mut();
+        if let Some(list) = cache.as_ref()
+            && list.status == self.status
+            && list.collapsed == self.collapsed
+            && list.staged_first == staged_first
+            && list.filter == filter
+        {
+            return list.clone();
         }
-        rows
+        let mut entries = Vec::with_capacity(changes.len());
+        let mut rows = Vec::with_capacity(changes.len() + 2);
+        let mut visible = vec![false; changes.len()];
+        for staged in [staged_first, !staged_first] {
+            let start = entries.len();
+            let collapsed = self.collapsed[usize::from(staged)];
+            for (change, c) in changes.iter().enumerate() {
+                if !self.status.matches(c, staged) {
+                    continue;
+                }
+                for (i, path) in change_paths(c, staged).enumerate() {
+                    if !filter.is_empty() && !path.to_string_lossy().to_lowercase().contains(filter)
+                    {
+                        continue;
+                    }
+                    visible[change] |= !collapsed;
+                    entries.push(ChangeEntry {
+                        change,
+                        original: i != 0,
+                        staged,
+                    });
+                }
+            }
+            let count = entries.len() - start;
+            if count > 0 {
+                rows.push(ChangeRow::Header { staged, count });
+                if !collapsed {
+                    rows.extend((start..entries.len()).map(ChangeRow::File));
+                }
+            }
+        }
+        let list = Arc::new(ChangeRows {
+            status: self.status,
+            collapsed: self.collapsed,
+            staged_first,
+            filter: filter.to_owned(),
+            entries,
+            rows,
+            visible: visible.into_iter().filter(|&v| v).count(),
+        });
+        *cache = Some(list.clone());
+        list
     }
 
     pub fn folder_changed(&self, dir: &Path) -> bool {
@@ -99,7 +157,7 @@ impl Review {
     }
 
     pub fn file_mark(&self, path: &Path) -> Option<char> {
-        self.file_marks.get(path).copied()
+        self.file_marks.get(path).map(|&(mark, _)| mark)
     }
 
     // Restore the draft and its scope together. Writes stay disabled until
@@ -119,10 +177,11 @@ impl Review {
     }
 
     pub fn refresh(&mut self, old: Option<&Snapshot>, new: &Snapshot, new_tip: bool) {
+        *self.rows.get_mut() = None;
         let restoring = std::mem::take(&mut self.verifying);
         self.changed_folders.clear();
         self.file_marks.clear();
-        for file in &new.changes {
+        for (index, file) in new.changes.iter().enumerate() {
             // A staged addition remains new even after further edits.
             let mark = if file.conflicted() {
                 '!'
@@ -133,7 +192,12 @@ impl Review {
             } else {
                 file.worktree
             };
-            self.file_marks.insert(file.path.clone(), mark);
+            // A deletion in the index and an untracked file may share a path.
+            // Keep the mark but fall back to matching all records in that case.
+            self.file_marks
+                .entry(file.path.clone())
+                .and_modify(|slot| *slot = (mark, None))
+                .or_insert((mark, Some(index)));
             for path in std::iter::once(&file.path).chain(&file.original_path) {
                 for dir in path
                     .ancestors()
@@ -246,30 +310,36 @@ impl Workspace {
             })
     }
 
-    pub(super) fn change_entries(&self) -> Vec<TreeEntry> {
-        let mut rows = Vec::new();
-        if let Some(snap) = &self.snapshot {
-            // Preserve both review surfaces of partial changes. Checkboxes in
-            // either group refer to the same file, counted once by visible_changes.
-            let first = self.settings.git_staged_first;
-            for staged in [first, !first] {
-                for c in &snap.changes {
-                    if !self.sidebar_review.status.matches(c, staged) {
-                        continue;
-                    }
-                    for path in change_paths(c, staged) {
-                        rows.push(TreeEntry {
-                            label: None,
-                            path: path.clone(),
-                            directory: false,
-                            depth: 0,
-                            scope: Some(staged),
-                        });
-                    }
-                }
-            }
-        }
-        rows
+    // The diff toolbar, conflict state and file actions all query the same
+    // file on every scroll. Reuse the path index built for the project tree.
+    pub(super) fn selected_changes(&self) -> impl Iterator<Item = &Change> {
+        let changes = self
+            .snapshot
+            .as_ref()
+            .map_or(&[][..], |s| s.changes.as_slice());
+        let selected = self.selected.as_ref();
+        let indexed = selected
+            .and_then(|path| self.sidebar_review.file_marks.get(path))
+            .and_then(|&(_, index)| index)
+            .and_then(|i| changes.get(i))
+            .filter(|change| Some(&change.path) == selected);
+        let candidates = if selected.is_none() {
+            &[][..]
+        } else {
+            indexed.map_or(changes, std::slice::from_ref)
+        };
+        candidates
+            .iter()
+            .filter(move |change| Some(&change.path) == selected)
+    }
+
+    pub(super) fn change_rows(&self, filter: &str) -> Arc<ChangeRows> {
+        let changes = self
+            .snapshot
+            .as_ref()
+            .map_or(&[][..], |s| s.changes.as_slice());
+        self.sidebar_review
+            .rows(changes, self.settings.git_staged_first, filter)
     }
 
     pub(super) fn change_header(
@@ -323,20 +393,22 @@ impl Workspace {
     pub(super) fn change_row(
         &self,
         i: usize,
-        path: PathBuf,
-        staged: bool,
+        entry: ChangeEntry,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(snap) = &self.snapshot else {
             return div().into_any_element();
         };
-        let Some(c) = snap
-            .changes
-            .iter()
-            .find(|c| c.in_scope(staged) && change_paths(c, staged).any(|p| p == &path))
-        else {
+        let Some(c) = snap.changes.get(entry.change) else {
             return div().into_any_element();
         };
+        let staged = entry.staged;
+        let path = if entry.original {
+            c.original_path.as_ref().unwrap_or(&c.path)
+        } else {
+            &c.path
+        }
+        .clone();
         let partial = c.in_scope(true) && c.in_scope(false);
         let active = self.selected.as_ref() == Some(&path) && staged == self.staged;
         let conflict = c.conflicted();
@@ -670,14 +742,12 @@ impl Workspace {
         );
     }
 
-    pub(super) fn file_actions(&self, cx: &mut Context<Self>) -> AnyElement {
-        let visible = self.visible_changes(cx);
-        let total = visible.len();
-        let selected = visible
-            .iter()
-            .filter(|c| self.sidebar_review.checked.contains(&c.path))
-            .copied()
-            .collect::<Vec<_>>();
+    pub(super) fn file_actions(&self, total: usize, cx: &mut Context<Self>) -> AnyElement {
+        let selected = if self.sidebar_review.checked.is_empty() {
+            Vec::new()
+        } else {
+            self.checked_files(cx)
+        };
         let n = selected.len();
         let all = total > 0 && total == n;
         let blocked =
@@ -822,8 +892,12 @@ impl Workspace {
         if self.settings.sidebar_collapsed {
             self.toggle_sidebar(cx);
         }
-        if self.history_visible() && self.drawers.compact_history(self.settings.history_height) {
+        if self.history_visible() && self.compact_git() {
             self.open_drawer(false, false, cx);
+        }
+        if self.settings.stash_open && self.compact_git() {
+            self.settings.stash_open = false;
+            self.save_settings();
         }
         self.composer.update(cx, |input, cx| input.focus(w, cx));
         cx.notify();
@@ -1083,11 +1157,7 @@ impl Workspace {
             && !self.staged
             && self.content_loaded
             && !self.review_readonly()
-            && self.snapshot.as_ref().is_some_and(|snap| {
-                snap.changes
-                    .iter()
-                    .any(|c| Some(&c.path) == self.selected.as_ref() && c.can_rollback())
-            })
+            && self.selected_changes().any(Change::can_rollback)
     }
 
     pub(super) fn rollback_files(
@@ -1196,5 +1266,65 @@ impl Workspace {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, Change, Review, Snapshot, Status};
+
+    #[test]
+    fn git_sidebar_rows_cache_indices_until_the_view_or_snapshot_changes() {
+        let mut review = Review::default();
+        let mut snap = Snapshot {
+            branch: "main".into(),
+            changes: vec![
+                Change {
+                    path: "new-name.txt".into(),
+                    original_path: Some("Old-Name.txt".into()),
+                    index: 'R',
+                    worktree: 'M',
+                },
+                Change {
+                    path: "other.txt".into(),
+                    original_path: None,
+                    index: ' ',
+                    worktree: 'M',
+                },
+            ],
+            refs: vec![],
+            stashes: vec![],
+            review: Default::default(),
+        };
+        let first = review.rows(&snap.changes, true, "");
+        assert_eq!(
+            (first.entries.len(), first.rows.len(), first.visible),
+            (4, 6, 2)
+        );
+        assert!(first.entries[0].staged && first.entries[1].original);
+        assert!(Arc::ptr_eq(&first, &review.rows(&snap.changes, true, "")));
+        assert!(!review.rows(&snap.changes, false, "").entries[0].staged);
+        let old = review.rows(&snap.changes, false, "old-name");
+        assert_eq!(old.entries.len(), 1);
+        assert!(old.entries[0].original && old.entries[0].change == 0);
+        review.collapsed[1] = true;
+        let closed = review.rows(&snap.changes, false, "old-name");
+        assert_eq!((closed.rows.len(), closed.visible), (1, 0));
+        review.status = Status::Worktree;
+        assert!(
+            review
+                .rows(&snap.changes, false, "old-name")
+                .rows
+                .is_empty()
+        );
+        snap.changes[1].path = "old-name.txt".into();
+        review.refresh(None, &snap, false);
+        let refreshed = review.rows(&snap.changes, false, "old-name");
+        assert_eq!(refreshed.entries[0].change, 1);
+        let parked = review.park();
+        assert!(!Arc::ptr_eq(
+            &refreshed,
+            &parked.rows(&snap.changes, false, "old-name")
+        ));
     }
 }

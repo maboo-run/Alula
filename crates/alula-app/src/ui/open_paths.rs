@@ -112,6 +112,7 @@ impl Workspace {
         if paths.is_empty() || self.dialog != Dialog::None || self.tools.save_prompt {
             return;
         }
+        self.show_local_project(w, cx);
         let (root, files) =
             match resolve(paths, self.root.as_deref().filter(|_| self.project_ready())) {
                 Ok(selection) => selection,
@@ -250,6 +251,7 @@ impl Workspace {
 
     pub(super) fn poll_external_opens(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy
+            || self.ssh_modal_active(cx)
             || self.dialog != Dialog::None
             || self.tools.save_prompt
             || prompt::active(w, cx).is_some()

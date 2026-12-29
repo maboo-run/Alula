@@ -371,6 +371,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let in_scope_picker = self
+            .timeline
+            .picker
+            .as_ref()
+            .is_some_and(|p| p.query.read(cx).focus_handle(cx).is_focused(window));
+        if in_scope_picker && self.scope_picker_key(&event.keystroke, window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         let gesture = shortcuts::capture(&event.keystroke);
         if self.source_changes.hovered_mark().is_some() {
             self.clear_mark_hover(cx);
@@ -562,11 +572,12 @@ impl Workspace {
                 cx.stop_propagation();
                 return;
             }
-            let plain_input = self
-                .go
-                .inputs
-                .iter()
-                .any(|r| r.read(cx).focus_handle(cx).is_focused(window))
+            let plain_input = in_scope_picker
+                || self
+                    .go
+                    .inputs
+                    .iter()
+                    .any(|r| r.read(cx).focus_handle(cx).is_focused(window))
                 || [
                     &self.query,
                     &self.quick.input,

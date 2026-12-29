@@ -8,6 +8,8 @@ pub use fs::is_executable;
 pub mod desktop;
 #[cfg(feature = "desktop")]
 pub mod preview;
+#[cfg(feature = "desktop")]
+pub mod ssh;
 
 #[cfg(feature = "desktop")]
 mod settings;

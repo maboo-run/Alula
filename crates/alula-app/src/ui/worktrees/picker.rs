@@ -4,101 +4,177 @@ use alula_platform::i18n::tr;
 
 pub(super) struct Picker {
     query: Entity<InputState>,
+    filtering: bool,
+    occupied: BTreeSet<String>,
     entries: Vec<(&'static str, String)>,
     matches: Vec<usize>,
     selected: usize,
     scroll: UniformListScrollHandle,
-    _subscription: Subscription,
 }
 
 impl Picker {
+    fn filter(&mut self, preferred: Option<&str>, cx: &App) {
+        let q = if self.filtering {
+            self.query.read(cx).value().trim().to_lowercase()
+        } else {
+            String::new()
+        };
+        self.matches = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, name))| branches::matches_ref(name, &q))
+            .map(|(i, _)| i)
+            .collect();
+        // Available local branches are sorted ahead of occupied ones.
+        self.selected = self
+            .matches
+            .iter()
+            .position(|&i| {
+                let name = &self.entries[i].1;
+                preferred == Some(name.as_str()) && !self.occupied.contains(branches::short(name))
+            })
+            .unwrap_or(0);
+        self.scroll
+            .scroll_to_item(self.selected, ScrollStrategy::Center);
+    }
+
     fn entry(&self, i: usize) -> Option<&(&'static str, String)> {
         self.entries.get(*self.matches.get(i)?)
     }
 }
 
+fn choices(
+    new_branch: bool,
+    refs: &[alula_core::Reference],
+    worktrees: &[alula_core::Worktree],
+) -> (BTreeSet<String>, Vec<(&'static str, String)>) {
+    let occupied: BTreeSet<_> = if new_branch {
+        BTreeSet::new()
+    } else {
+        worktrees.iter().filter_map(|t| t.branch.clone()).collect()
+    };
+    let mut entries = Vec::new();
+    if new_branch {
+        entries.push((tr("当前"), "HEAD".to_owned()));
+    }
+    for r in refs {
+        let kind = match r.kind {
+            RefKind::Local => tr("本地"),
+            _ if !new_branch => continue,
+            RefKind::Remote => tr("远程"),
+            RefKind::Tag => tr("标签"),
+        };
+        // Keep qualified starting refs so identically named branches and tags
+        // cannot change the commit Git resolves.
+        entries.push((kind, r.name.clone()));
+    }
+    if !new_branch {
+        entries.sort_by_key(|(_, name)| occupied.contains(branches::short(name)));
+    }
+
+    (occupied, entries)
+}
+
 impl Workspace {
-    pub(super) fn choose_ref(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn refresh_picker(&mut self, cx: &App) {
+        if let Some(f) = &mut self.tree_form
+            && let Some(p) = &mut f.picker
+        {
+            let preferred = p.entry(p.selected).map(|(_, name)| name.clone());
+            (p.occupied, p.entries) = choices(f.new_branch, &self.tree_refs, &self.worktrees);
+            p.filter(preferred.as_deref(), cx);
+        }
+    }
+
+    pub(super) fn ref_changed(
+        &mut self,
+        input: &Entity<InputState>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(form) = &mut self.tree_form else {
+            return;
+        };
+        if input != form.ref_input()
+            || form
+                .applied
+                .take()
+                .is_some_and(|v| v == input.read(cx).value().as_ref())
+        {
+            return;
+        }
+        if let Some(p) = &mut form.picker {
+            p.filtering = true;
+            p.filter(None, cx);
+        } else if input.read(cx).focus_handle(cx).is_focused(w) {
+            self.choose_ref(true, w, cx);
+        }
+    }
+
+    pub(super) fn choose_ref(&mut self, filtering: bool, w: &mut Window, cx: &mut Context<Self>) {
         let (Some(form), Some(snap)) = (&mut self.tree_form, &self.snapshot) else {
             return;
         };
-        let mut entries = Vec::new();
-        if form.new_branch {
-            entries.push((tr("当前"), "HEAD".to_owned()));
+        if self.busy {
+            return;
         }
-        for r in &snap.refs {
-            let kind = match r.kind {
-                RefKind::Local => tr("本地"),
-                _ if !form.new_branch => continue,
-                RefKind::Remote => tr("远程"),
-                RefKind::Tag => tr("标签"),
-            };
-            // Keep qualified starting refs so identically named branches and tags
-            // cannot change the commit Git resolves.
-            entries.push((kind, r.name.clone()));
-        }
-        let placeholder = if form.new_branch {
-            tr("搜索本地分支、远程分支或标签")
+        let refs = if self.tree_refs.is_empty() {
+            &snap.refs
         } else {
-            tr("搜索本地分支")
+            &self.tree_refs
         };
-        let query = cx.new(|cx| InputState::new(w, cx).placeholder(placeholder));
-        let subscription = cx.subscribe(&query, |s, query, event, cx| {
-            if matches!(event, InputEvent::Change)
-                && let Some(p) = s.tree_form.as_mut().and_then(|f| f.picker.as_mut())
-            {
-                let q = query.read(cx).value().trim().to_lowercase();
-                p.matches = p
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (_, name))| {
-                        q.is_empty() || branches::short(name).to_lowercase().contains(&q)
-                    })
-                    .map(|(i, _)| i)
-                    .collect();
-                p.selected = 0;
-                p.scroll.scroll_to_item(0, ScrollStrategy::Top);
-                cx.notify();
-            }
-        });
-        query.update(cx, |r, cx| r.focus(w, cx));
-        let current = form.ref_input().read(cx).value();
-        let selected = entries
-            .iter()
-            .position(|(_, name)| {
-                if form.new_branch {
-                    name == current.as_ref()
-                } else {
-                    branches::short(name) == current.as_ref()
-                }
-            })
-            .unwrap_or_default();
-        let scroll = UniformListScrollHandle::new();
-        scroll.scroll_to_item(selected, ScrollStrategy::Center);
-        form.picker = Some(Picker {
+        let (occupied, entries) = choices(form.new_branch, refs, &self.worktrees);
+        let query = form.ref_input().clone();
+        let current = query.read(cx).value();
+        let preferred = if form.new_branch {
+            current.to_string()
+        } else {
+            format!("refs/heads/{current}")
+        };
+        if !filtering {
+            query.update(cx, |r, cx| r.focus(w, cx));
+            w.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+        }
+        let mut picker = Picker {
             query,
-            matches: (0..entries.len()).collect(),
+            occupied,
+            filtering,
+            matches: vec![],
             entries,
-            selected,
-            scroll,
-            _subscription: subscription,
-        });
+            selected: 0,
+            scroll: UniformListScrollHandle::new(),
+        };
+        picker.filter(Some(&preferred), cx);
+        form.picker = Some(picker);
         self.tree_error = None;
         cx.notify();
     }
 
     fn apply_ref(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(form) = &self.tree_form else { return };
+        let Some(form) = &mut self.tree_form else {
+            return;
+        };
         let Some((_, name)) = form.picker.as_ref().and_then(|p| p.entry(index)) else {
             return;
         };
+        if !form.new_branch
+            && self
+                .worktrees
+                .iter()
+                .any(|t| t.branch.as_deref() == Some(branches::short(name)))
+        {
+            return;
+        }
         let value = if form.new_branch {
             name.as_str()
         } else {
             branches::short(name)
         };
-        search::replace_input(form.ref_input(), value.to_owned(), w, cx);
+        let value = value.to_owned();
+        // set_value emits Change too. A selection must leave the list closed.
+        form.applied = Some(value.clone());
+        search::replace_input(form.ref_input(), value, w, cx);
         self.back_tree(w, cx);
     }
 
@@ -114,7 +190,11 @@ impl Workspace {
         }
         let i = p.selected;
         if key == "enter" {
-            self.apply_ref(i, w, cx);
+            if p.matches.is_empty() {
+                self.back_tree(w, cx);
+            } else {
+                self.apply_ref(i, w, cx);
+            }
         } else {
             p.selected = if key == "up" {
                 i.saturating_sub(1)
@@ -137,7 +217,12 @@ impl Workspace {
                 range
                     .filter_map(|i| {
                         let (kind, name) = p.entry(i)?;
-                        let tip = name.clone();
+                        let disabled = p.occupied.contains(branches::short(name));
+                        let tip = if disabled {
+                            tr("该分支已在工作树中检出").to_owned()
+                        } else {
+                            name.clone()
+                        };
                         Some(
                             div()
                                 .id(("tree-ref", i))
@@ -148,14 +233,18 @@ impl Workspace {
                                 .items_center()
                                 .gap_2()
                                 .px_2()
-                                .cursor_pointer()
+                                .when(disabled, |d| d.opacity(0.45))
+                                .when(!disabled, |d| d.cursor_pointer())
                                 .when(i == p.selected, |d| d.bg(cx.theme().accent))
                                 .hover(|d| d.bg(cx.theme().accent))
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child(*kind),
+                                        .when(disabled, |d| {
+                                            d.debug_selector(|| format!("tree-occupied-{i}"))
+                                        })
+                                        .child(if disabled { tr("已检出") } else { *kind }),
                                 )
                                 .child(
                                     div()
@@ -167,21 +256,22 @@ impl Workspace {
                                 .tooltip(move |w, cx| {
                                     gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
                                 })
-                                .on_click(cx.listener(move |s, _, w, cx| s.apply_ref(i, w, cx))),
+                                .on_click(cx.listener(move |s, _, w, cx| {
+                                    cx.stop_propagation();
+                                    s.apply_ref(i, w, cx)
+                                })),
                         )
                     })
                     .collect::<Vec<_>>()
             }),
         );
-        div()
+        popover_card(cx)
+            .occlude()
+            .p_1()
+            .w_full()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(
-                Input::new(&picker.query)
-                    .cleanable(true)
-                    .prefix(gpui_component::Icon::new(IconName::Search).small()),
-            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when_else(
                 picker.matches.is_empty(),
                 |d| {
@@ -196,15 +286,9 @@ impl Workspace {
                 |d| {
                     d.child(
                         viewport::scroll_list("tree-ref-scroll", list, &picker.scroll)
-                            .h(px(34. * picker.matches.len().min(8) as f32)),
+                            .h(px(34. * picker.matches.len().min(6) as f32)),
                     )
                 },
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr("↑ ↓ 选择    回车确认    Esc 返回")),
             )
     }
 }

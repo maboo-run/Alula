@@ -37,6 +37,9 @@ unicode-width = "0.2"
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 gpui-component = "=0.5.1"
 gpui-component-assets = "=0.5.1"
+# Enable this feature for gpui-component-assets too. Otherwise a debug
+# bundle reads its icons from the build machine's Cargo registry at runtime.
+rust-embed = { version = "8", features = ["debug-embed"] }
 alula-view = { path = "../alula-view" }
 alula-core = { path = "../alula-core" }
 alula-code = { path = "../alula-code" }

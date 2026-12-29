@@ -308,9 +308,13 @@ impl Repository {
     }
 
     pub fn stash_files(&self, id: &str) -> Result<Vec<PathBuf>> {
-        let (base, tracked, untracked) = self.stash_trees(id)?;
-        let mut paths = self.tree_changed_files(&base, &tracked)?;
-        if let Some(untracked) = untracked {
+        let stash = self.stash_entry(id)?.id;
+        let base = format!("{stash}^1");
+        let mut paths = self.tree_changed_files(&base, &stash)?;
+        // --index can restore a staged change even when the working copy
+        // was edited back to HEAD before stashing.
+        paths.extend(self.tree_changed_files(&base, &format!("{stash}^2"))?);
+        if let Some(untracked) = self.optional_resolve(&format!("{stash}^3"), "tree")? {
             paths.extend(self.tree_changed_files(&self.empty_tree()?, &untracked)?);
         }
         paths.sort();
@@ -326,19 +330,30 @@ impl Repository {
         {
             return Ok(DiffTarget::Commit(extra));
         }
+        let base = format!("{id}^1");
+        let changes = self.git_path(
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                &base,
+                &id,
+                "--",
+            ],
+            path,
+        )?;
+        if changes.is_empty() {
+            return Ok(DiffTarget::Between {
+                old: base,
+                new: format!("{id}^2"),
+            });
+        }
         Ok(DiffTarget::Commit(id))
     }
     pub fn stash_preview(&self, id: &str, path: &Path) -> Result<FileDiff> {
         self.diff(&self.stash_target(id, path)?, path)
-    }
-
-    fn stash_trees(&self, id: &str) -> Result<(String, String, Option<String>)> {
-        let stash = self.stash_entry(id)?.id;
-        Ok((
-            self.resolve(&format!("{stash}^1"), "tree")?,
-            self.resolve(&stash, "tree")?,
-            self.optional_resolve(&format!("{stash}^3"), "tree")?,
-        ))
     }
 
     pub fn list_diff_trees(&self, target: &DiffTarget) -> Result<(DiffTrees, Vec<PathBuf>)> {

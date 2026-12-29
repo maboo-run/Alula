@@ -55,6 +55,8 @@ mod quick_open;
 mod sdk;
 mod search;
 mod settings;
+mod ssh;
+mod stashes;
 mod tabs;
 mod workbench;
 mod workspace_state;
@@ -109,6 +111,7 @@ actions!(
     alula,
     [
         OpenRepository,
+        OpenSsh,
         OpenPath,
         Refresh,
         SearchProject,
@@ -151,6 +154,7 @@ enum Dialog {
     CommitFile,
     Branch,
     Stash,
+    ConfirmStash,
     GoLine,
     None,
 }
@@ -171,6 +175,7 @@ struct FileContent {
 enum OperationKind {
     Worktree(Option<PathBuf>),
     Standard,
+    SaveStash,
     SaveMerge,
     Push(u64),
     CommitDialog(Dialog),
@@ -202,7 +207,7 @@ enum Response {
         anyhow::Result<navigation::Target>,
     ),
     BranchLocation(u64, u64, String, anyhow::Result<Option<PathBuf>>),
-    Worktrees(u64, u64, anyhow::Result<Vec<alula_core::Worktree>>),
+    Worktrees(u64, u64, anyhow::Result<worktrees::Report>),
     SnippetColors(RequestKey, u64, Vec<Vec<alula_code::Highlight>>),
     Navigation {
         key: RequestKey,
@@ -241,7 +246,7 @@ enum Response {
     Blame(RequestKey, u64, anyhow::Result<gutter::AttributionRows>),
     Indexed(u64, u64, bool, anyhow::Result<usize>),
     Files(u64, u64, Page, anyhow::Result<comparison::Listing>),
-    StashFiles(u64, String, anyhow::Result<Vec<PathBuf>>),
+    StashFiles(u64, u64, String, anyhow::Result<Vec<PathBuf>>),
     Conflict(RequestKey, anyhow::Result<alula_core::ConflictVersions>),
 }
 #[derive(Clone)]
@@ -250,13 +255,15 @@ struct TreeEntry {
     path: PathBuf,
     depth: usize,
     directory: bool,
-    scope: Option<bool>,
 }
 
 #[cfg(test)]
 type TestPicker = Box<dyn FnOnce(PathPromptOptions) -> anyhow::Result<Option<Vec<PathBuf>>>>;
 
 pub struct Workspace {
+    ssh: Vec<Entity<ssh::Browser>>,
+    active_ssh: Option<usize>,
+    ssh_tabs_scroll: ScrollHandle,
     focus: FocusHandle,
     root: Option<PathBuf>,
     repo_generation: u64,
@@ -287,6 +294,7 @@ pub struct Workspace {
     quick: quick_open::Picker,
     changes_filter: Entity<InputState>,
     review_filter: Entity<InputState>,
+    stash_filter: Entity<InputState>,
     composer: Entity<InputState>,
     sidebar_review: git_sidebar::Review,
     review_scroll: UniformListScrollHandle,
@@ -416,6 +424,7 @@ pub struct Workspace {
     pinned_projects: BTreeSet<PathBuf>,
     record_on_open: bool,
     worktrees: Vec<alula_core::Worktree>,
+    tree_refs: Vec<alula_core::Reference>,
     tree_form: Option<worktrees::Form>,
     tree_error: Option<String>,
     parked: std::collections::HashMap<PathBuf, workbench::Project>,
@@ -447,6 +456,8 @@ pub struct Workspace {
     load_error: Option<String>,
     allow_close: bool,
     selected_stash: Option<String>,
+    stash_prompt: Option<stashes::Confirmation>,
+    reveal_stash: bool,
     index_ready: bool,
     indexing: bool,
     index_generation: u64,
@@ -505,6 +516,7 @@ impl Workspace {
         let filter = input("", window, cx);
         let changes_filter = input("", window, cx);
         let review_filter = input("", window, cx);
+        let stash_filter = input("", window, cx);
         let composer = cx.new(|cx| InputState::new(window, cx).multi_line(true).rows(2));
         let form = input("", window, cx);
         let reader = Self::new_reader(window, cx);
@@ -648,6 +660,15 @@ impl Workspace {
                     cx.notify();
                 }
             }),
+            cx.subscribe_in(&stash_filter, window, |s, _, event, _, cx| {
+                if s.page == Page::Stashes && matches!(event, InputEvent::Change) {
+                    s.rebuild_review_tree(cx);
+                    s.drawers
+                        .stash_files_scroll
+                        .scroll_to_item(0, ScrollStrategy::Top);
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&review_filter, window, |s, field, event, _, cx| {
                 // Setting the field during a project switch also emits Change.
                 // Only a new filter should scroll this project's files to the top.
@@ -691,6 +712,9 @@ impl Workspace {
         );
         let server = go.server(&settings);
         let mut this = Self {
+            ssh: Vec::new(),
+            active_ssh: None,
+            ssh_tabs_scroll: ScrollHandle::new(),
             go,
             server,
             assistance: None,
@@ -724,6 +748,7 @@ impl Workspace {
             quick: quick_open::Picker::new(window, cx),
             changes_filter,
             review_filter,
+            stash_filter,
             composer,
             sidebar_review: Default::default(),
             review_scroll: UniformListScrollHandle::new(),
@@ -850,6 +875,7 @@ impl Workspace {
             pinned_projects: BTreeSet::new(),
             record_on_open: false,
             worktrees: vec![],
+            tree_refs: vec![],
             tree_form: None,
             tree_error: None,
             parked: Default::default(),
@@ -880,6 +906,8 @@ impl Workspace {
             load_error: None,
             allow_close: false,
             selected_stash: None,
+            stash_prompt: None,
+            reveal_stash: false,
             index_ready: false,
             indexing: false,
             index_generation: 0,
@@ -891,7 +919,7 @@ impl Workspace {
                 return false;
             }
             weak.update(cx, |s, cx| {
-                if s.allow_close || (!s.settings.confirm_close && !s.has_any_edits(cx)) {
+                if s.allow_close || (!s.settings.confirm_close && !s.needs_exit_confirmation(cx)) {
                     s.stop_tasks(window, cx);
                     s.allow_close = true;
                     true
@@ -917,7 +945,11 @@ impl Workspace {
                 } else {
                     let _ = weak_keys.update(cx, |s, cx| {
                         s.clear_symbol_hover(cx);
-                        s.shortcut_key(event, window, cx)
+                        if s.active_ssh.is_some() {
+                            s.ssh_key(event, window, cx)
+                        } else {
+                            s.shortcut_key(event, window, cx)
+                        }
                     });
                 }
             }));
@@ -1050,6 +1082,7 @@ impl Workspace {
             (&self.query, tr("文件名、绝对或相对路径:行号、代码或符号…")),
             (&self.filter, tr("按文件名或路径查找")),
             (&self.changes_filter, tr("搜索文件路径")),
+            (&self.stash_filter, tr("搜索文件路径")),
             (&self.review_filter, tr("搜索文件路径")),
             (&self.file_find, tr("文件内查找")),
             (&self.number_field, tr("数值")),
@@ -1150,15 +1183,20 @@ impl Workspace {
             self.drawers.git_return = None;
             self.session.clear_review_origin();
         }
-        if self.page == Page::Changes && page == Page::Code {
+        if self.page == Page::Changes && matches!(page, Page::Code | Page::Stashes) {
             self.remember_working_diff();
         }
         self.remember_comparison();
-        if page != Page::History && self.history_visible() {
+        let keep_history = self.history_visible()
+            && (page == Page::Stashes || self.page == Page::Stashes && page == Page::Changes);
+        if page == Page::Stashes && self.page == Page::Changes {
+            self.drawers.changes_path = self.selected.clone();
+        }
+        if page != Page::History && self.history_visible() && !keep_history {
             self.history_generation += 1;
             self.history_loading = false;
         }
-        self.drawers.browsing = false;
+        self.drawers.browsing = keep_history;
         if self.page == Page::History {
             self.remember_history();
         }
@@ -1174,6 +1212,15 @@ impl Workspace {
         if let Some(p) = self.selected.clone() {
             self.session.request(p);
         }
+        if self.page == Page::Stashes {
+            // The drawer keeps its own selection. Its read-only file list must
+            // not supply a path or loading state to the next Git view.
+            self.selected = None;
+            self.compared_files.clear();
+            self.comparison.tree = Arc::default();
+            self.comparison.loading = false;
+            self.comparison.error = None;
+        }
         if self.page != page {
             self.reading_expanded = false;
         }
@@ -1187,12 +1234,19 @@ impl Workspace {
         }
         if matches!(
             page,
-            Page::Code | Page::Changes | Page::Compare | Page::History
+            Page::Code | Page::Changes | Page::Compare | Page::History | Page::Stashes
         ) {
             self.primary_page = page;
         }
         self.editing_conflict = false;
+        if matches!(page, Page::Stashes | Page::Changes)
+            && self.settings.history_open
+            && !keep_history
+        {
+            self.open_drawer(false, true, cx);
+        }
         match page {
+            Page::Stashes => self.resume_stash(cx),
             Page::History => {
                 self.selected = None;
                 self.unload_document();
@@ -1247,6 +1301,9 @@ impl Workspace {
 }
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.active_ssh.is_some() {
+            return self.ssh_view(window, cx);
+        }
         if self.is_diff_view() && self.preview_left.is_none() {
             self.sync_scrolled_change();
             self.reflow_diff(cx);
@@ -1264,9 +1321,7 @@ impl Render for Workspace {
             crate::palette::apply_settings(theme, &self.settings);
             colors::apply(theme, &self.settings, scope);
         }
-        // Virtual windows use only their own preferences, independent of the host.
-        let reduced = self.settings.reduced_motion
-            || (!cfg!(test) && alula_platform::prefers_reduced_motion());
+        let reduced = self.reduced_motion();
         self.tab_drag_frame(reduced, window, cx);
         if self.overlay == Overlay::Transfer {
             self.transfer_motion
@@ -1285,12 +1340,8 @@ impl Render for Workspace {
             reduced,
             window,
         );
-        self.drawers.frame(
-            self.history_visible(),
-            self.settings.outline_open,
-            reduced,
-            window,
-        );
+        self.drawers
+            .frame(self.history_visible(), &self.settings, reduced, window, cx);
         self.motion.frame(sidebar_visible, reduced, window);
         self.right_tabs_frame(reduced, window, cx);
         let (git_sheet, git_dialog) =
@@ -1316,6 +1367,7 @@ impl Render for Workspace {
                         s.open_paths(paths.paths(), w, cx)
                     }),
                 )
+                .on_action(cx.listener(|s, _: &OpenSsh, w, cx| s.open_ssh(w, cx)))
                 .on_action(cx.listener(|s, _: &OpenRepository, w, cx| s.choose_repository(w, cx)))
                 .on_action(cx.listener(|s, _: &OpenPath, w, cx| s.show_path_dialog(w, cx)))
                 .on_action(cx.listener(|s, _: &QuickOpen, w, cx| s.show_quick_open(w, cx)))
@@ -1338,7 +1390,6 @@ impl Render for Workspace {
                 .into_any_element();
         }
         let body = match self.page {
-            Page::Stashes => self.stashes_view(cx),
             Page::Settings => self.settings_view(window, cx),
             _ => div()
                 .flex()
@@ -1385,6 +1436,7 @@ impl Render for Workspace {
                 cx.stop_propagation();
                 s.confirm_quit(w, cx)
             }))
+            .on_action(cx.listener(|s, _: &OpenSsh, w, cx| s.open_ssh(w, cx)))
             .on_action(cx.listener(|s, _: &OpenRepository, w, cx| s.choose_repository(w, cx)))
             .on_action(cx.listener(|s, _: &OpenPath, w, cx| s.show_path_dialog(w, cx)))
             .on_action(cx.listener(|s, _: &Refresh, _, cx| s.refresh(cx)))
@@ -1428,7 +1480,7 @@ impl Render for Workspace {
                     s.show_overlay(Overlay::Branches, w, cx)
                 }),
             )
-            .on_action(cx.listener(|s, _: &ManageStashes, _, cx| s.nav(Page::Stashes, cx)))
+            .on_action(cx.listener(|s, _: &ManageStashes, _, cx| s.show_stashes(cx)))
             .on_action(cx.listener(|s, _: &NewCommit, w, cx| s.open_commit(w, cx)))
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 if e.dragging() {
@@ -1443,33 +1495,13 @@ impl Render for Workspace {
                 !self.reading_expanded || (cfg!(target_os = "macos") && !window.is_fullscreen()),
                 |d| d.child(self.toolbar(window, cx)),
             )
-            .when(self.page == Page::Stashes, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .px_3()
-                        .py_1()
-                        .child(self.return_button(cx))
-                        .child("Stash"),
-                )
-            })
             .children(self.update_notice(false, cx))
             .children(self.failure_banner(cx))
             .children(self.conflict_banner(cx))
             .child(div().flex_1().min_h_0().child(workspace))
             .children(self.signature_bar(window, cx))
             .child(
-                div()
-                    .h(px(28.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                content::status_bar(cx)
                     .when(document, |d| d.child(self.breadcrumbs(window, cx)))
                     .child(
                         div()
@@ -1594,6 +1626,8 @@ impl Drop for Workspace {
 
 impl Workspace {
     fn stop_tasks(&mut self, window: &Window, cx: &App) {
+        self.active_ssh = None;
+        self.ssh.clear();
         if self.settings.restore_window {
             let bounds = window.window_bounds().get_bounds();
             self.settings.window.width = Some(bounds.size.width.into());
@@ -1614,11 +1648,18 @@ impl Workspace {
         self.text_index = None;
         self.terminal = Default::default();
     }
+    fn needs_exit_confirmation(&self, cx: &App) -> bool {
+        self.has_any_edits(cx) || self.ssh_needs_confirmation(cx)
+    }
+    fn ssh_needs_confirmation(&self, cx: &App) -> bool {
+        self.ssh.iter().any(|b| b.read(cx).needs_confirmation())
+    }
+
     fn confirm_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if prompt::active(window, cx).is_some() {
             return;
         }
-        if !self.settings.confirm_close && !self.has_any_edits(cx) {
+        if !self.settings.confirm_close && !self.needs_exit_confirmation(cx) {
             self.stop_tasks(window, cx);
             self.allow_close = true;
             cx.quit();
@@ -1629,8 +1670,12 @@ impl Workspace {
             window,
             PromptLevel::Critical,
             tr("退出 Alula？"),
-            self.has_any_edits(cx)
-                .then_some(tr("退出将丢失未保存的文件或合并编辑。")),
+            if self.ssh_needs_confirmation(cx) {
+                Some(tr("退出会中断远程任务并丢弃所有未保存的编辑。"))
+            } else {
+                self.has_any_edits(cx)
+                    .then_some(tr("退出将丢失未保存的文件或合并编辑。"))
+            },
             &[tr("取消"), tr("退出")],
             cx,
         );
@@ -1660,6 +1705,10 @@ fn refresh_icon() -> gpui_component::Icon {
 
 fn compare_icon() -> gpui_component::Icon {
     gpui_component::Icon::default().path("icons/alula-compare.svg")
+}
+
+fn ssh_host_icon() -> gpui_component::Icon {
+    gpui_component::Icon::default().path("icons/alula-server.svg")
 }
 impl Workspace {
     fn return_button(&self, cx: &mut Context<Self>) -> Button {
