@@ -32,7 +32,7 @@ impl Workspace {
                             })),
                     )
                     .child(
-                        Button::new("reset-shortcuts").small()
+                        text_button("reset-shortcuts")
                             .label(tr("恢复全部默认"))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.settings.shortcuts.clear();
@@ -144,9 +144,8 @@ impl Workspace {
                             .child(action.scope),
                     )
                     .child(
-                        Button::new(("shortcut", index))
+                        text_button(("shortcut", index))
                             .debug_selector(|| format!("shortcut-{id}"))
-                            .small()
                             .w(px(155.))
                             .label(label)
                             .disabled(!action.available)
@@ -155,9 +154,8 @@ impl Workspace {
                             ),
                     )
                     .child(
-                        Button::new(("secondary-shortcut", index))
+                        text_button(("secondary-shortcut", index))
                             .debug_selector(|| format!("secondary-{id}"))
-                            .small()
                             .w(px(140.))
                             .label(second)
                             .disabled(!action.available)
@@ -166,9 +164,8 @@ impl Workspace {
                             })),
                     )
                     .child(
-                        Button::new(("reset-shortcut", index))
+                        text_button(("reset-shortcut", index))
                             .debug_selector(|| format!("reset-shortcut-{id}"))
-                            .small()
                             .label(tr("恢复默认"))
                             .disabled(!changed)
                             .on_click(cx.listener(move |s, _, w, cx| {
@@ -312,17 +309,15 @@ impl Workspace {
                             .flex()
                             .gap_2()
                             .child(
-                                Button::new("unbind-shortcut")
+                                text_button("unbind-shortcut")
                                     .debug_selector(|| "unbind-shortcut".into())
-                                    .small()
                                     .label(tr("取消绑定"))
                                     .on_click(cx.listener(|s, _, _, cx| s.save_shortcut(true, cx))),
                             )
                             .child(div().flex_1())
                             .child(
-                                Button::new("cancel-shortcut")
+                                text_button("cancel-shortcut")
                                     .debug_selector(|| "cancel-shortcut".into())
-                                    .small()
                                     .label(tr("取消"))
                                     .on_click(cx.listener(|s, _, _, cx| {
                                         s.recording_action = None;
@@ -330,9 +325,8 @@ impl Workspace {
                                     })),
                             )
                             .child(
-                                Button::new("save-shortcut")
+                                text_button("save-shortcut")
                                     .debug_selector(|| "save-shortcut".into())
-                                    .small()
                                     .primary()
                                     .label(if names.is_empty() {
                                         tr("保存")
@@ -503,11 +497,7 @@ impl Workspace {
         if action.is_none() {
             self.track_cursor_key(&event.keystroke, window, cx);
         }
-        let terminal_focused = self
-            .terminal
-            .as_ref()
-            .is_some_and(|t| t.read(cx).focus_handle(cx).is_focused(window));
-        if terminal_focused
+        if self.terminal.focused(window, cx)
             && !action.is_some_and(|a| {
                 matches!(a.id, "terminal" | "quit" | "settings" | "fullscreen")
                     || (cfg!(target_os = "macos") && a.id == "quickOpen")
@@ -661,23 +651,35 @@ impl Workspace {
         if git_action && (self.dialog != Dialog::None || self.busy) {
             return true;
         }
-        if self.dialog != Dialog::None
+        let input_or_window_action = matches!(
+            id,
+            "copy"
+                | "cut"
+                | "paste"
+                | "selectAll"
+                | "undo"
+                | "redo"
+                | "close"
+                | "quit"
+                | "fullscreen"
+        );
+        if self.dialog != Dialog::None && !input_or_window_action {
+            return true;
+        }
+        // Settings over an SSH tab must not dispatch to the hidden local repository.
+        if self.ssh_settings.is_some()
+            && !input_or_window_action
             && !matches!(
                 id,
-                "copy"
-                    | "cut"
-                    | "paste"
-                    | "selectAll"
-                    | "undo"
-                    | "redo"
-                    | "close"
-                    | "quit"
-                    | "fullscreen"
+                "find" | "settings" | "sidebar" | "projects" | "addRepository" | "terminal"
             )
         {
             return true;
         }
-        if self.page == Page::Settings && matches!(id, "commit" | "stash" | "terminal") {
+        if self.page == Page::Settings
+            && self.ssh_settings.is_none()
+            && matches!(id, "commit" | "stash" | "terminal")
+        {
             self.nav(self.primary_page, cx);
         }
         if self.page == Page::Settings && id == "find" {
@@ -730,6 +732,7 @@ impl Workspace {
             "selectAll" => w.dispatch_action(Box::new(input::SelectAll), cx),
             "undo" | "redo"
                 if self.editing_conflict
+                    && self.page != Page::Settings
                     && self.lookup.review.is_none()
                     && self.overlay == Overlay::None
                     && self.dialog == Dialog::None
@@ -857,7 +860,9 @@ impl Workspace {
                         self.settings_query
                             .update(cx, |i, cx| i.set_value("", w, cx));
                     } else {
-                        self.nav(self.settings_return_page, cx);
+                        self.focus.focus(w);
+                        self.leave_settings(w, cx);
+                        return true;
                     }
                 } else if self.file_find_visible {
                     self.close_find(w, cx);

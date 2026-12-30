@@ -14,7 +14,11 @@ impl Workspace {
     pub(super) fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let narrow = window.viewport_size().width < px(1080.);
         let remote = self.current_ssh();
-        let sidebar = remote.map_or_else(|| self.sidebar_visible(), |b| !b.read(cx).sidebar_hidden);
+        let sidebar = if self.changelog.active() {
+            !self.changelog.sidebar_hidden
+        } else {
+            remote.map_or_else(|| self.sidebar_visible(), |b| !b.read(cx).sidebar_hidden)
+        };
         let controls = div()
             .debug_selector(|| "workspace-toolbar".into())
             .w_full()
@@ -44,7 +48,9 @@ impl Workspace {
                         },
                     ))
                     .on_click(cx.listener(|s, _, _, cx| {
-                        if let Some(b) = s.current_ssh() {
+                        if s.changelog.active() {
+                            s.toggle_changelog_sidebar(cx);
+                        } else if let Some(b) = s.current_ssh() {
                             b.update(cx, |b, cx| b.toggle_sidebar(cx))
                         } else {
                             s.toggle_sidebar(cx);
@@ -52,48 +58,69 @@ impl Workspace {
                     })),
             )
             // Keep the project tabs in place while the new root is loading.
-            .when(self.page == Page::Code && self.root.is_some(), |d| {
-                let ready = remote.is_none() && self.project_ready() && self.content_loaded;
-                d.child(
-                    div().flex().flex_shrink_0().children(
-                        [
-                            (
-                                "navigate-back",
-                                "back",
-                                tr("后退"),
-                                IconName::ArrowLeft,
-                                true,
-                            ),
-                            (
-                                "navigate-forward",
-                                "forward",
-                                tr("前进"),
-                                IconName::ArrowRight,
-                                false,
-                            ),
-                        ]
-                        .into_iter()
-                        .map(|(id, action, title, icon, back)| {
-                            Button::new(id)
-                                .debug_selector(move || id.into())
-                                .small()
-                                .ghost()
-                                .icon(icon)
-                                .tooltip(self.shortcut_runtime.hint(action, title))
-                                .disabled(!ready || !self.can_travel(back))
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    s.navigation_command(action, w, cx)
-                                }))
-                        }),
-                    ),
-                )
-            })
+            .when(
+                !self.changelog.active() && self.page == Page::Code && self.root.is_some(),
+                |d| {
+                    let ready = remote.is_none() && self.project_ready() && self.content_loaded;
+                    d.child(
+                        div().flex().flex_shrink_0().children(
+                            [
+                                (
+                                    "navigate-back",
+                                    "back",
+                                    tr("后退"),
+                                    IconName::ArrowLeft,
+                                    true,
+                                ),
+                                (
+                                    "navigate-forward",
+                                    "forward",
+                                    tr("前进"),
+                                    IconName::ArrowRight,
+                                    false,
+                                ),
+                            ]
+                            .into_iter()
+                            .map(|(id, action, title, icon, back)| {
+                                Button::new(id)
+                                    .debug_selector(move || id.into())
+                                    .small()
+                                    .ghost()
+                                    .icon(icon)
+                                    .tooltip(self.shortcut_runtime.hint(action, title))
+                                    .disabled(!ready || !self.can_travel(back))
+                                    .on_click(cx.listener(move |s, _, w, cx| {
+                                        s.navigation_command(action, w, cx)
+                                    }))
+                            }),
+                        ),
+                    )
+                },
+            )
             .child(self.project_tabs(cx));
-        let controls = if remote.is_none() {
-            self.local_actions(controls, narrow, cx)
-        } else {
-            controls
-        };
+        let controls = controls
+            .when(self.active_ssh.is_none() && !self.changelog.active(), |d| {
+                self.local_actions(d, narrow, cx)
+            })
+            .child(
+                Button::new("settings")
+                    .debug_selector(|| "settings".into())
+                    .icon(IconName::Settings)
+                    .ghost()
+                    .small()
+                    .tooltip(self.shortcut_runtime.hint("settings", tr("设置")))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        if s.changelog.active() {
+                            s.settings_from_changelog(w, cx);
+                        } else if s.current_ssh().is_some() {
+                            s.open_ssh_settings(w, cx);
+                        } else if s.page == Page::Settings {
+                            s.leave_settings(w, cx);
+                        } else {
+                            s.nav(Page::Settings, cx);
+                        }
+                    })),
+            );
         if cfg!(target_os = "macos") {
             div()
                 .flex_shrink_0()
@@ -111,6 +138,22 @@ impl Workspace {
         } else {
             controls.into_any_element()
         }
+    }
+
+    pub(super) fn terminal_button(&self, visible: bool, open: &str) -> Button {
+        Button::new("terminal")
+            .debug_selector(|| "terminal".into())
+            .icon(IconName::SquareTerminal)
+            .ghost()
+            .small()
+            .tooltip(self.shortcut_runtime.hint(
+                "terminal",
+                if visible {
+                    tr("收起终端，保持任务运行")
+                } else {
+                    open
+                },
+            ))
     }
 
     fn local_actions(&self, controls: Div, narrow: bool, cx: &mut Context<Self>) -> Div {
@@ -159,9 +202,8 @@ impl Workspace {
                 self.busy && self.project_ready() && !self.tools.saving && !self.remote.applying,
                 |d| {
                     d.child(
-                        Button::new("cancel-task")
+                        text_button("cancel-task")
                             .debug_selector(|| "cancel-task".into())
-                            .small()
                             .label(tr("取消任务"))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.operation_cancel.cancel();
@@ -193,19 +235,7 @@ impl Workspace {
                     })),
             )
             .child(
-                Button::new("terminal")
-                    .debug_selector(|| "terminal".into())
-                    .icon(IconName::SquareTerminal)
-                    .ghost()
-                    .small()
-                    .tooltip(self.shortcut_runtime.hint(
-                        "terminal",
-                        if self.terminal.is_some() && self.terminal_visible {
-                            tr("收起终端，保持任务运行")
-                        } else {
-                            tr("在当前项目中打开终端")
-                        },
-                    ))
+                self.terminal_button(self.terminal.visible, tr("在当前项目中打开终端"))
                     .disabled(self.root.is_none())
                     .on_click(cx.listener(|s, _, w, cx| s.toggle_terminal(w, cx))),
             )
@@ -218,22 +248,6 @@ impl Workspace {
                     .tooltip(self.shortcut_runtime.hint("refresh", tr("刷新")))
                     .disabled(self.busy)
                     .on_click(cx.listener(|s, _, _, cx| s.refresh(cx))),
-            )
-            .child(
-                Button::new("settings")
-                    .debug_selector(|| "settings".into())
-                    .icon(IconName::Settings)
-                    .ghost()
-                    .small()
-                    .tooltip(self.shortcut_runtime.hint("settings", tr("设置")))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        let page = if s.page == Page::Settings {
-                            s.settings_return_page
-                        } else {
-                            Page::Settings
-                        };
-                        s.nav(page, cx);
-                    })),
             )
     }
     pub(super) fn remove_recent_button(
@@ -269,7 +283,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let p = path.to_owned();
-        let active = self.active_ssh.is_none() && self.root.as_deref() == Some(path);
+        let active = self.active_ssh.is_none()
+            && !self.changelog.active()
+            && self.root.as_deref() == Some(path);
         let kind = match list {
             ProjectList::Welcome => "start-recent",
             ProjectList::Recent => "recent",
@@ -409,7 +425,7 @@ impl Workspace {
                     .items_center()
                     .gap_1()
                     .child(
-                        Button::new("add-repository")
+                        text_button("add-repository")
                             .debug_selector(|| "add-repository".into())
                             .flex_1()
                             .text_color(cx.theme().primary)
@@ -422,7 +438,6 @@ impl Workspace {
                                     crate::shortcuts::label(key)
                                 ))
                             })
-                            .small()
                             .ghost()
                             .on_click(cx.listener(|s, _, w, cx| {
                                 s.close_overlay(w, cx);
@@ -430,13 +445,12 @@ impl Workspace {
                             })),
                     )
                     .child(
-                        Button::new("open-ssh")
+                        text_button("open-ssh")
                             .debug_selector(|| "open-ssh".into())
                             .flex_1()
                             .text_color(cx.theme().primary)
                             .icon(ssh_host_icon())
                             .label(tr("打开 SSH 主机…"))
-                            .small()
                             .ghost()
                             .on_click(cx.listener(|s, _, w, cx| s.open_ssh(w, cx))),
                     ),
@@ -819,9 +833,8 @@ impl Workspace {
                             }),
                     )
                     .child(
-                        Button::new("clear-filter")
+                        text_button("clear-filter")
                             .debug_selector(|| "clear-filter".into())
-                            .small()
                             .ghost()
                             .label(tr("清空筛选"))
                             .on_click(cx.listener(|s, _, w, cx| {
@@ -1433,13 +1446,12 @@ impl Workspace {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_3()
+            .gap_2()
             .child(gpui_component::Icon::new(IconName::CircleCheck).text_color(cx.theme().primary))
             .child(div().font_weight(FontWeight::MEDIUM).child(title))
             .when(other > 0, |d| {
                 d.child(
-                    Button::new("other-changes")
-                        .small()
+                    text_button("other-changes")
                         .label(tf!(
                             "查看{}的 {other} 个文件",
                             "View {} ({other})",

@@ -79,9 +79,8 @@ impl Workspace {
             .gap_1()
             .p_1()
             .child(
-                Button::new("image-preview-copy")
+                text_button("image-preview-copy")
                     .debug_selector(|| "image-preview-copy".into())
-                    .small()
                     .ghost()
                     .icon(IconName::Copy)
                     .label(tr("复制图片"))

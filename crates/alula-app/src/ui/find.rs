@@ -413,9 +413,8 @@ impl Workspace {
                     .child(Input::new(&self.file_find).small().cleanable(true)),
             )
             .child(
-                Button::new("file-find-case")
+                text_button("file-find-case")
                     .debug_selector(|| "file-find-case".into())
-                    .small()
                     .ghost()
                     .label("Aa")
                     .tooltip(tr("区分大小写"))
@@ -443,9 +442,8 @@ impl Workspace {
                     ),
                 ]
                 .map(|(id, label, tip, selected)| {
-                    Button::new(id)
+                    text_button(id)
                         .debug_selector(|| id.into())
-                        .small()
                         .ghost()
                         .label(label)
                         .tooltip(tip)
@@ -482,18 +480,16 @@ impl Workspace {
                     ("file-find-next", tr("下一个"), true),
                 ]
                 .map(|(id, label, next)| {
-                    Button::new(id)
+                    text_button(id)
                         .debug_selector(|| id.into())
-                        .small()
                         .label(label)
                         .disabled(total == 0)
                         .on_click(cx.listener(move |s, _, w, cx| s.find_in_file(next, w, cx)))
                 }),
             )
             .child(
-                Button::new("file-find-close")
+                text_button("file-find-close")
                     .debug_selector(|| "file-find-close".into())
-                    .small()
                     .label(tr("关闭"))
                     .on_click(cx.listener(|s, _, w, cx| s.close_find(w, cx))),
             )

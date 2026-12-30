@@ -506,7 +506,7 @@ impl Workspace {
                 .into_any_element();
         };
         let action = if ext.exists {
-            Button::new("reveal-language-config")
+            text_button("reveal-language-config")
                 .debug_selector(|| "reveal-language-config".into())
                 .label(tr("定位配置文件"))
                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -516,7 +516,7 @@ impl Workspace {
                     }
                 }))
         } else {
-            Button::new("create-language-config")
+            text_button("create-language-config")
                 .debug_selector(|| "create-language-config".into())
                 .label(tr("创建示例"))
                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -530,9 +530,8 @@ impl Workspace {
                     cx.notify();
                 }))
         };
-        let reload = Button::new("reload-language-config")
+        let reload = text_button("reload-language-config")
             .debug_selector(|| "reload-language-config".into())
-            .small()
             .label(tr("重新加载"))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.go.extensions.reload();
@@ -551,7 +550,7 @@ impl Workspace {
                         .font_weight(FontWeight::MEDIUM)
                         .child("languages.json"),
                 )
-                .child(action.small())
+                .child(action)
                 .child(reload),
         );
         if let Some(error) = &ext.error {
@@ -573,9 +572,8 @@ impl Workspace {
     }
 
     fn recheck_tools(&self, cx: &mut Context<Self>) -> Button {
-        Button::new("recheck-tools")
+        text_button("recheck-tools")
             .debug_selector(|| "recheck-tools".into())
-            .small()
             .label(tr("重新检测"))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.detect_tools(cx);
@@ -607,16 +605,14 @@ impl Workspace {
                     .on_click(cx.listener(move |s, _, w, cx| s.choose_tool(i, w, cx))),
             )
             .child(
-                Button::new(("apply-tool", i))
+                text_button(("apply-tool", i))
                     .debug_selector(|| format!("sdk-apply-{i}"))
-                    .small()
                     .label(tr("应用"))
                     .on_click(cx.listener(move |s, _, w, cx| s.apply_tool(i, w, cx))),
             )
             .child(
-                Button::new(("reset-tool", i))
+                text_button(("reset-tool", i))
                     .debug_selector(|| format!("sdk-reset-{i}"))
-                    .small()
                     .ghost()
                     .label(tr("恢复自动"))
                     .on_click(cx.listener(move |s, _, w, cx| {

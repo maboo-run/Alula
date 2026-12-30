@@ -137,6 +137,7 @@ impl Workspace {
                 self.warn_switch(tr("切换文件"), cx);
                 return;
             }
+            self.show_local_project(w, cx);
             self.close_overlay(w, cx);
             self.open_local_files(files, cx);
         } else {
@@ -174,7 +175,7 @@ impl Workspace {
             return;
         }
         self.reading.bookmarks = false;
-        self.terminal_maximized = false;
+        self.terminal.maximized = false;
         for path in others {
             self.reading.tabs.open(path, TabOpen::Keep);
         }

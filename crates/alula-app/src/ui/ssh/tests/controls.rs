@@ -1,6 +1,222 @@
 use super::*;
 use crate::shortcuts;
-use gpui::EntityInputHandler;
+use crate::ui::{Page, ShowSettings};
+use gpui::{EntityInputHandler, Focusable};
+
+#[gpui::test]
+fn ssh_settings_gear_menu_and_shortcut_restore_host_search(cx: &mut TestAppContext) {
+    let (view, win) = workspace(cx);
+    win.simulate_resize(size(px(1000.), px(640.)));
+    win.run_until_parked();
+    let gear = win.debug_bounds("settings").unwrap();
+    let ssh = new_tab(&view, win);
+    wait(&ssh, win);
+    assert_eq!(win.debug_bounds("settings").unwrap(), gear);
+    click(win, "ssh-filter");
+    win.simulate_input("sample");
+    win.run_until_parked();
+    let check_return = |win: &mut VisualTestContext| {
+        win.update(|w, cx| {
+            let s = view.read(cx);
+            assert_eq!(s.current_ssh(), Some(&ssh));
+            let b = ssh.read(cx);
+            assert!(b.busy.is_none());
+            assert_eq!(b.filter.read(cx).value().as_ref(), "sample");
+            assert!(b.filter.read(cx).focus_handle(cx).is_focused(w));
+        });
+    };
+    click(win, "settings");
+    click(win, "settings-appearance");
+    click(win, "theme-2");
+    win.update(|_, cx| assert!(view.read(cx).settings.theme == alula_platform::Theme::Dark));
+    click(win, "settings");
+    check_return(win);
+
+    let bind = |win: &mut VisualTestContext, key: Option<&str>| {
+        win.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                shortcuts::set_binding(
+                    &mut s.settings.shortcuts,
+                    "settings",
+                    key.map(str::to_owned),
+                    true,
+                )
+                .unwrap();
+                s.shortcut_runtime = shortcuts::Runtime::new(&s.settings.shortcuts);
+                cx.notify();
+            });
+        });
+        win.run_until_parked();
+    };
+    let key = &shortcuts::defaults()["settings"];
+    bind(win, None);
+    win.simulate_keystrokes(key);
+    check_return(win);
+    win.dispatch_action(ShowSettings);
+    win.update(|_, cx| assert!(view.read(cx).page == Page::Settings));
+    click(win, "back-workspace");
+    check_return(win);
+
+    bind(win, Some("f8"));
+    win.simulate_keystrokes(key);
+    check_return(win);
+    win.simulate_keystrokes("f8");
+    click(win, "settings-query");
+    win.simulate_input("test");
+    win.simulate_keystrokes("escape");
+    win.update(|_, cx| assert!(view.read(cx).page == Page::Settings));
+    win.simulate_keystrokes("escape");
+    check_return(win);
+    click(win, "ssh-add");
+    win.simulate_keystrokes("f8");
+    win.dispatch_action(ShowSettings);
+    win.update(|_, cx| {
+        assert!(view.read(cx).ssh_modal_active(cx));
+        assert!(view.read(cx).page != Page::Settings);
+    });
+    click(win, "ssh-cancel");
+}
+
+#[gpui::test]
+fn ssh_settings_follow_explicit_tab_changes(cx: &mut TestAppContext) {
+    let (view, win) = workspace(cx);
+    let first = new_tab(&view, win);
+    wait(&first, win);
+    let second = new_tab(&view, win);
+    wait(&second, win);
+    click(win, "settings");
+    click(win, "ssh-project-tab-0");
+    wait(&first, win);
+    win.update(|_, cx| assert_eq!(view.read(cx).current_ssh(), Some(&first)));
+    click(win, "settings");
+    click(win, "ssh-local");
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.active_ssh.is_none() && s.page == Page::Code);
+    });
+    // A local settings page can itself have been left open under the SSH tab.
+    click(win, "settings");
+    click(win, "ssh-project-tab-1");
+    wait(&second, win);
+    click(win, "settings");
+    click(win, "back-workspace");
+    win.update(|_, cx| assert_eq!(view.read(cx).current_ssh(), Some(&second)));
+    click(win, "ssh-local");
+    win.update(|_, cx| assert!(view.read(cx).page == Page::Settings));
+    click(win, "back-workspace");
+    win.update(|_, cx| assert!(view.read(cx).page == Page::Code));
+}
+
+#[gpui::test]
+fn ssh_settings_resolve_local_file_and_project_actions(cx: &mut TestAppContext) {
+    let (view, win) = workspace(cx);
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first.txt");
+    let second = root.path().join("second.txt");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+    win.update(|w, cx| view.update(cx, |s, cx| s.open_paths(&[first], w, cx)));
+    poll_until(&view, win, |s| s.content_loaded && s.content == "first");
+
+    let ssh = new_tab(&view, win);
+    wait(&ssh, win);
+    click(win, "settings");
+    win.dispatch_action(crate::ui::OpenPath);
+    win.simulate_input("missing");
+    win.simulate_keystrokes("enter escape");
+    win.update(|_, cx| assert!(view.read(cx).ssh_settings.is_some()));
+    win.dispatch_action(crate::ui::OpenPath);
+    win.simulate_input(second.to_str().unwrap());
+    win.simulate_keystrokes("enter");
+    poll_until(&view, win, |s| s.content_loaded && s.content == "second");
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.active_ssh.is_none() && s.ssh_settings.is_none() && s.page == Page::Code);
+    });
+
+    click(win, "ssh-project-tab-0");
+    wait(&ssh, win);
+    click(win, "settings");
+    click(win, "close-project-0");
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.projects.is_empty());
+        assert_eq!(s.current_ssh(), Some(&ssh));
+    });
+    click(win, "settings");
+    click(win, "back-workspace");
+    win.update(|_, cx| assert_eq!(view.read(cx).current_ssh(), Some(&ssh)));
+}
+
+#[gpui::test]
+fn ssh_compact_actions_and_host_form_scale_with_interface_font(cx: &mut TestAppContext) {
+    let (view, win) = workspace(cx);
+    win.simulate_resize(size(px(1000.), px(640.)));
+    let ssh = new_tab(&view, win);
+    wait(&ssh, win);
+    for (font, theme) in [
+        (13, alula_platform::Theme::Light),
+        (16, alula_platform::Theme::Light),
+        (19, alula_platform::Theme::Dark),
+    ] {
+        win.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                s.settings.ui_size = font;
+                s.settings.theme = theme;
+                s.apply_theme(w, cx);
+            });
+        });
+        win.run_until_parked();
+        let [title, detail, source, add] = [
+            "ssh-empty-title",
+            "ssh-empty-detail",
+            "ssh-empty-source",
+            "ssh-add",
+        ]
+        .map(|id| win.debug_bounds(id).unwrap());
+        assert!(title.bottom() <= detail.top() && detail.bottom() <= source.top());
+        assert!(source.bottom() < add.top());
+        for line in [detail, source] {
+            assert!(line.size.height <= px(f32::from(font) * 1.6), "{line:?}");
+            assert!((line.center().x - add.center().x).abs() <= px(1.));
+        }
+        assert!(add.size.height >= px(24.));
+        if font == 16 {
+            assert_eq!(add.size.height, px(24.));
+        }
+        click(win, "ssh-add");
+        win.simulate_input("sample");
+        win.simulate_keystrokes("tab");
+        win.simulate_input("example.invalid");
+        win.run_until_parked();
+        let [card, title, first, last, hint, cancel, save] = [
+            "ssh-modal",
+            "ssh-modal-title",
+            "ssh-host-input-0",
+            "ssh-host-input-4",
+            "ssh-host-hint",
+            "ssh-cancel",
+            "ssh-submit",
+        ]
+        .map(|id| win.debug_bounds(id).unwrap());
+        assert!(card.top() > px(0.) && card.bottom() < px(640.));
+        assert!(title.bottom() < first.top() && first.left() == last.left());
+        assert!(last.bottom() < hint.top() && hint.bottom() < save.top());
+        assert!(cancel.right() < save.left() && save.right() < card.right());
+        assert_eq!(cancel.top(), save.top());
+        assert_eq!(cancel.size.height, save.size.height);
+        assert_eq!(save.size.height, add.size.height);
+        win.update(|_, cx| {
+            let Some(Modal::Host(inputs)) = &ssh.read(cx).modal else {
+                panic!("host form closed while typing")
+            };
+            assert_eq!(inputs[0].read(cx).value(), "sample");
+            assert_eq!(inputs[1].read(cx).value(), "example.invalid");
+        });
+        click(win, "ssh-cancel");
+        win.update(|_, cx| assert!(ssh.read(cx).modal.is_none()));
+    }
+}
 
 #[gpui::test]
 fn ssh_file_actions_only_use_configured_shortcuts(cx: &mut TestAppContext) {

@@ -348,10 +348,9 @@ impl Workspace {
                             (false, tr("已有分支"), "tree-existing"),
                         ]
                         .map(|(new, label, id)| {
-                            Button::new(id)
+                            text_button(id)
                                 .debug_selector(|| id.into())
                                 .flex_1()
-                                .small()
                                 .when(new != form.new_branch, |b| b.ghost())
                                 .selected(new == form.new_branch)
                                 .label(label)
@@ -413,14 +412,14 @@ impl Workspace {
                     .pt_3()
                     .gap_2()
                     .child(
-                        Button::new("cancel-tree")
+                        action_button("cancel-tree")
                             .debug_selector(|| "cancel-tree".into())
                             .ghost()
                             .label(tr("取消"))
                             .on_click(cx.listener(|s, _, w, cx| s.dismiss_branch_menu(w, cx))),
                     )
                     .child(
-                        Button::new("create-tree")
+                        action_button("create-tree")
                             .debug_selector(|| "create-tree".into())
                             .primary()
                             .label(tr("创建工作树"))
@@ -482,9 +481,8 @@ impl Workspace {
                     )
                     .when(self.tree_form.is_none(), |d| {
                         d.child(
-                            Button::new("add-tree")
+                            text_button("add-tree")
                                 .debug_selector(|| "add-tree".into())
-                                .small()
                                 .icon(IconName::Plus)
                                 .label(tr("新建"))
                                 .disabled(self.busy)

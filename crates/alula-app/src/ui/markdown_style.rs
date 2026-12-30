@@ -621,9 +621,8 @@ impl Workspace {
             .gap_1()
             .child(
                 div().flex().items_center().gap_2().child(picker).child(
-                    Button::new("markdown-import")
+                    text_button("markdown-import")
                         .debug_selector(|| "markdown-import".into())
-                        .small()
                         .ghost()
                         .icon(IconName::Folder)
                         .label(tr("导入主题…"))

@@ -83,7 +83,8 @@ pub(super) fn card(cx: &App, width: Pixels) -> Div {
         .flex()
         .flex_col()
         .p_4()
-        .gap_4()
+        .gap_3()
+        .text_sm()
 }
 
 pub(super) fn heading() -> Div {
@@ -142,9 +143,8 @@ impl Render for Confirmation {
         for (index, choice) in self.choices.iter().enumerate() {
             let last = index + 1 == self.choices.len();
             let primary = if danger { index == 1 && !last } else { last };
-            let button = Button::new(("prompt-choice", index))
+            let button = text_button(("prompt-choice", index))
                 .debug_selector(move || format!("prompt-choice-{index}"))
-                .small()
                 .label(choice.label().clone())
                 .when(danger && last, |b| {
                     b.danger().when(self.choices.len() > 2, |b| b.outline())

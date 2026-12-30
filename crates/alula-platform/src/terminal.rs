@@ -82,16 +82,8 @@ impl TerminalSession {
     }
 
     pub fn spawn_with_shell(cwd: &Path, shell: &Path, rows: u16, cols: u16) -> Result<Self> {
-        let size = size(rows, cols)?;
-        let pair = native_pty_system()
-            .openpty(size)
-            .context("open terminal PTY")?;
-        let mut reader = pair.master.try_clone_reader()?;
-        let mut writer = pair.master.take_writer()?;
         let mut command = CommandBuilder::new(shell.as_os_str());
         command.cwd(cwd);
-        command.env("TERM", "xterm-256color");
-        command.env("COLORTERM", "truecolor");
         #[cfg(unix)]
         command.arg("-i");
         // Finder starts apps with a minimal PATH. Load the user's profile
@@ -103,11 +95,23 @@ impl TerminalSession {
         ) {
             command.arg("-l");
         }
+        Self::spawn_command(command, rows, cols)
+    }
+
+    pub(crate) fn spawn_command(mut command: CommandBuilder, rows: u16, cols: u16) -> Result<Self> {
+        let size = size(rows, cols)?;
+        let pair = native_pty_system()
+            .openpty(size)
+            .context("open terminal PTY")?;
+        let mut reader = pair.master.try_clone_reader()?;
+        let mut writer = pair.master.take_writer()?;
+        command.env("TERM", "xterm-256color");
+        command.env("COLORTERM", "truecolor");
         #[allow(unused_mut)]
         let mut child = pair
             .slave
             .spawn_command(command)
-            .context("start terminal shell")?;
+            .context("start terminal process")?;
         drop(pair.slave);
         #[cfg(windows)]
         let job = match super::windows_job::Job::attach(

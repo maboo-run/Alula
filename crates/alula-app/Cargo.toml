@@ -4,6 +4,7 @@ default-run = "alula-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/maboo-run/Alula"
 
 [dependencies]
 anyhow.workspace = true

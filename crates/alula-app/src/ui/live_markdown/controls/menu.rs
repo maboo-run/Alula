@@ -522,9 +522,8 @@ impl Workspace {
                         .justify_end()
                         .gap_1()
                         .child(
-                            Button::new("table-cancel")
+                            text_button("table-cancel")
                                 .debug_selector(|| "table-cancel".into())
-                                .small()
                                 .ghost()
                                 .label(tr("取消"))
                                 .on_click(cx.listener(|s, _, w, cx| {
@@ -538,9 +537,8 @@ impl Workspace {
                                 })),
                         )
                         .child(
-                            Button::new("table-confirm-delete")
+                            text_button("table-confirm-delete")
                                 .debug_selector(|| "table-confirm-delete".into())
-                                .small()
                                 .danger()
                                 .label(tr("删除表格"))
                                 .on_click(cx.listener(|s, _, w, cx| {

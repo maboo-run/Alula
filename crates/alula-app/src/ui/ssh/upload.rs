@@ -286,7 +286,8 @@ impl Browser {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_1()
+                            .text_sm()
                             .text_color(cx.theme().primary)
                             .child(Icon::default().path("icons/alula-upload.svg").small())
                             .child(tr("选择文件")),

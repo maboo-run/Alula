@@ -441,14 +441,14 @@ impl Workspace {
                             .justify_end()
                             .gap_2()
                             .child(
-                                Button::new("cancel-stash")
+                                action_button("cancel-stash")
                                     .debug_selector(|| "cancel-stash".into())
                                     .ghost()
                                     .label(tr("取消"))
                                     .on_click(cx.listener(|s, _, w, cx| s.close_dialog(w, cx))),
                             )
                             .child(
-                                Button::new("confirm-stash")
+                                action_button("confirm-stash")
                                     .debug_selector(|| "confirm-stash".into())
                                     .primary()
                                     .disabled(self.busy)

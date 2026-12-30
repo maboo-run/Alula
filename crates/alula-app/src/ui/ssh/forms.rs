@@ -116,7 +116,11 @@ impl Browser {
                 } else {
                     (tr("断开连接并关闭所有远程文件？"), tr("断开连接"))
                 };
-                let warning = tr("未保存的远程编辑将被丢弃，正在进行的传输会中断。");
+                let warning = if self.terminal.running(cx) {
+                    tr("将关闭此标签的远程终端、中断传输并丢弃未保存的远程编辑。")
+                } else {
+                    tr("未保存的远程编辑将被丢弃，正在进行的传输会中断。")
+                };
                 (title, format!("{host}\n{warning}"), label)
             }
             Confirm::Close(path) => (tr("放弃未保存的修改？"), target(path), tr("放弃修改")),
@@ -385,7 +389,8 @@ impl Browser {
                             .items_center()
                             .child(
                                 div()
-                                    .w(px(118.))
+                                    .w(rems(6.25))
+                                    .flex_shrink_0()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(caption),
                             )
@@ -412,10 +417,11 @@ impl Browser {
                 }
                 body = body.child(
                     div()
+                        .debug_selector(|| "ssh-host-hint".into())
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(tr(
-                            "别名和主机地址为必填项。保存到 ~/.ssh/config，不保存密码。",
+                            "别名和主机地址必填。配置写入 ~/.ssh/config，不保存密码。",
                         )),
                 );
                 (tr("添加 SSH 主机"), tr("保存主机"))
@@ -487,7 +493,11 @@ impl Browser {
                 .child(
                     prompt::card(cx, px(512.))
                         .debug_selector(|| "ssh-modal".into())
-                        .child(prompt::heading().child(title))
+                        .child(
+                            prompt::heading()
+                                .debug_selector(|| "ssh-modal-title".into())
+                                .child(title),
+                        )
                         .child(body)
                         .when(!self.error.is_empty(), |d| {
                             d.child(
@@ -503,7 +513,7 @@ impl Browser {
                                 .gap_2()
                                 .justify_end()
                                 .child(
-                                    Button::new("ssh-cancel")
+                                    action_button("ssh-cancel")
                                         .debug_selector(|| "ssh-cancel".into())
                                         .ghost()
                                         .label(tr("取消"))
@@ -511,7 +521,7 @@ impl Browser {
                                         .on_click(cx.listener(|s, _, w, cx| s.cancel(w, cx))),
                                 )
                                 .child(
-                                    Button::new("ssh-submit")
+                                    action_button("ssh-submit")
                                         .debug_selector(|| "ssh-submit".into())
                                         .primary()
                                         .label(label)

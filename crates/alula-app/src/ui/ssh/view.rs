@@ -102,7 +102,15 @@ impl Browser {
             .gap_1()
             .flex_shrink_0()
             .when(online, |d| {
+                let owner = self.owner.upgrade().expect("SSH tab owner");
                 d.child(
+                    owner
+                        .read(cx)
+                        .terminal_button(self.terminal.visible, tr("在当前 SSH 主机打开终端"))
+                        .disabled(!self.can_open_terminal())
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleTerminal), cx)),
+                )
+                .child(
                     tool(
                         "ssh-upload",
                         Icon::default().path("icons/alula-upload.svg"),
@@ -125,7 +133,7 @@ impl Browser {
             })
             .child(
                 tool("ssh-end", icon, title).on_click(cx.listener(|s, _, w, cx| {
-                    if s.documents.iter().any(|d| d.dirty) || s.online() && s.busy.is_some() {
+                    if s.has_active_work(cx) || s.online() && s.busy.is_some() {
                         s.confirm(Confirm::Leave, w, cx)
                     } else {
                         s.leave(w, cx)
@@ -494,10 +502,9 @@ impl Browser {
                                 .on_click(cx.listener(|s, _, _, cx| s.go(cx))),
                         )
                         .child(
-                            Button::new("ssh-home")
+                            text_button("ssh-home")
                                 .debug_selector(|| "ssh-home".into())
                                 .ghost()
-                                .small()
                                 .label("~")
                                 .tooltip(tr("主目录"))
                                 .disabled(disabled)
@@ -566,14 +573,11 @@ impl Browser {
     fn empty_editor(&self, cx: &Context<Self>) -> Div {
         let hosts = self.state.alias.is_empty();
         let (title, detail) = if hosts {
-            (
-                tr("SSH 远程文件"),
-                tr("从左侧选择主机，或添加新的连接。主机列表来自本机 ~/.ssh/config。"),
-            )
+            (tr("SSH 远程文件"), tr("从左侧选择主机，或添加新连接"))
         } else if self.online() {
             (
                 tr("选择远程文件"),
-                tr("打开文件以查看或编辑，或将本地文件拖到这里上传至当前目录。"),
+                tr("打开文件以查看或编辑，也可拖入本地文件上传到当前目录"),
             )
         } else if self.busy.is_some() {
             (tr("正在连接主机…"), tr("等待 SSH 完成身份验证。"))
@@ -589,10 +593,13 @@ impl Browser {
             .justify_center()
             .child(
                 div()
-                    .w(px(425.))
+                    .w_full()
+                    .max_w(rems(28.))
+                    .px_3()
                     .flex()
                     .flex_col()
                     .items_center()
+                    .text_center()
                     .gap_3()
                     .child(
                         (if hosts {
@@ -604,20 +611,35 @@ impl Browser {
                         .text_color(cx.theme().primary),
                     )
                     .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
+                        prompt::heading()
+                            .debug_selector(|| "ssh-empty-title".into())
                             .child(title),
                     )
                     .child(
                         div()
-                            .text_center()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
                             .text_color(cx.theme().muted_foreground)
-                            .child(detail),
+                            .child(
+                                div()
+                                    .debug_selector(|| "ssh-empty-detail".into())
+                                    .text_sm()
+                                    .child(detail),
+                            )
+                            .when(hosts, |d| {
+                                d.child(
+                                    div()
+                                        .debug_selector(|| "ssh-empty-source".into())
+                                        .text_xs()
+                                        .child(tr("主机列表来自本机 ~/.ssh/config")),
+                                )
+                            }),
                     )
                     .when(hosts, |d| {
                         d.child(
-                            Button::new("ssh-add")
+                            action_button("ssh-add")
                                 .debug_selector(|| "ssh-add".into())
                                 .primary()
                                 .icon(IconName::Plus)
@@ -921,14 +943,15 @@ impl Render for Browser {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let owner = self.owner.upgrade().expect("SSH tab owner");
         let width = owner.read(cx).settings.ssh_sidebar_width;
-        self.sidebar_motion.sidebar_frame(
-            !self.sidebar_hidden,
-            owner.read(cx).reduced_motion(),
-            cx.background_executor().now(),
-            w,
-        );
+        let right = owner.read(cx).settings.terminal_right;
+        let reduced = owner.read(cx).reduced_motion();
+        let now = cx.background_executor().now();
+        self.motion
+            .terminal_frame(self.terminal.visible, reduced, now, w);
+        self.motion
+            .sidebar_frame(!self.sidebar_hidden, reduced, now, w);
         let view = self.owner.clone();
-        let panels = self.sidebar_motion.panels(
+        let panels = self.motion.panels(
             "ssh-content",
             width,
             self.sidebar(cx).into_any_element(),
@@ -944,6 +967,9 @@ impl Render for Browser {
                 });
             },
         );
+        let panels = self
+            .motion
+            .with_terminal(&self.terminal, panels, right, w, cx);
         div()
             .relative()
             .size_full()

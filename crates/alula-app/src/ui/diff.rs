@@ -768,8 +768,7 @@ impl Workspace {
         if let Some(left) = self.preview_left {
             return bar
                 .child(
-                    Button::new("return-diff")
-                        .small()
+                    text_button("return-diff")
                         .ghost()
                         .icon(IconName::ArrowLeft)
                         .label(tr("返回对比"))
@@ -783,9 +782,8 @@ impl Workspace {
                 }))
                 .child(self.wrap_button(cx))
                 .child(
-                    Button::new("swap-snapshot")
+                    text_button("swap-snapshot")
                         .debug_selector(|| "swap-snapshot".into())
-                        .small()
                         .ghost()
                         .label(if left {
                             tr("查看修改后")
@@ -883,8 +881,7 @@ impl Workspace {
         })
         .child(div().w(px(1.)).h(px(15.)).mx_1().bg(cx.theme().border))
         .child(
-            Button::new("whitespace")
-                .small()
+            text_button("whitespace")
                 .ghost()
                 .label(tr("忽略空白"))
                 .selected(self.settings.ignore_whitespace)
@@ -910,9 +907,8 @@ impl Workspace {
                 } else {
                     "scope-working"
                 };
-                Button::new(id)
+                text_button(id)
                     .debug_selector(move || id.into())
-                    .small()
                     .ghost()
                     .label(if staged {
                         tr("已暂存")

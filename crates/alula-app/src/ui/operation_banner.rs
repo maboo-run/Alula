@@ -65,9 +65,8 @@ impl Workspace {
         let banner = match self.feedback.as_ref()? {
             Failure::Git(message) => banner("git-error-banner", cx.theme().danger, message.clone())
                 .child(
-                    Button::new("failure-log")
+                    text_button("failure-log")
                         .debug_selector(|| "failure-log".into())
-                        .small()
                         .label(tr("查看日志"))
                         .on_click(cx.listener(|s, _, w, cx| {
                             s.nav(Page::Settings, cx);
@@ -86,9 +85,8 @@ impl Workspace {
                 let path = path.clone();
                 let generation = self.repo_generation;
                 banner("save-error-banner", cx.theme().danger, text.clone()).child(
-                    Button::new("retry-save")
+                    text_button("retry-save")
                         .debug_selector(|| "retry-save".into())
-                        .small()
                         .label(tr("重试保存"))
                         .tooltip(text)
                         .disabled(self.busy || self.tools.save_prompt)
@@ -160,9 +158,8 @@ impl Workspace {
             return Some(
                 banner
                     .child(
-                        Button::new("inspect-conflict")
+                        text_button("inspect-conflict")
                             .debug_selector(|| "inspect-conflict".into())
-                            .small()
                             .label(tr("查看冲突"))
                             .disabled(self.busy || self.tools.saving)
                             .on_click(cx.listener(move |s, _, _, cx| {
@@ -176,17 +173,16 @@ impl Workspace {
             banner
                 .when(ready, |d| {
                     d.child(
-                        Button::new("stage-resolution")
+                        text_button("stage-resolution")
                             .debug_selector(|| "stage-resolution".into())
                             .primary()
-                            .small()
                             .label(tr("暂存合并结果"))
                             .disabled(self.busy || self.has_any_edits(cx))
                             .on_click(cx.listener(|s, _, _, cx| s.stage_current_resolution(cx))),
                     )
                 })
                 .child(
-                    Button::new("resolve")
+                    text_button("resolve")
                         .debug_selector(|| "resolve".into())
                         .when(!ready, |b| b.primary())
                         .label(if ready {
@@ -194,7 +190,6 @@ impl Workspace {
                         } else {
                             tr("解决冲突…")
                         })
-                        .small()
                         .disabled(self.busy || self.tools.modified)
                         .when(self.tools.modified, |b| {
                             b.tooltip(tr("请先处理当前文件的未保存修改"))

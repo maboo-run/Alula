@@ -5,62 +5,81 @@ use alula_platform::tf;
 use image::AnimationDecoder;
 use std::sync::OnceLock;
 
-// GPUI treats bare filenames as URIs. Decode our bundled frames once and
-// paint from memory, including when no asset resolver or network is present.
-fn logo_frame(elapsed: Option<Duration>, cx: &App) -> (usize, Arc<RenderImage>) {
-    type Frames = Vec<(Duration, Arc<RenderImage>)>;
-    static ANIMATION: OnceLock<Frames> = OnceLock::new();
-    static MARK: OnceLock<Arc<RenderImage>> = OnceLock::new();
-    if let Some(elapsed) = elapsed {
-        let frames = ANIMATION.get_or_init(|| {
-            let bytes = include_bytes!("../../../../resources/alula.webp");
-            let mut end = Duration::ZERO;
-            let decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes))
-                .expect("bundled logo");
-            decoder
-                .into_frames()
-                .map(|frame| {
-                    let mut frame = frame.expect("bundled logo frame");
-                    end += Duration::from(frame.delay());
-                    for pixel in frame.buffer_mut().pixels_mut() {
-                        pixel.0.swap(0, 2);
-                    }
-                    (end, Arc::new(RenderImage::new([frame])))
-                })
-                .collect()
-        });
-        let cycle = frames.last().unwrap().0.as_millis();
-        let time = elapsed.as_millis() % cycle;
-        let index = frames.partition_point(|(end, _)| end.as_millis() <= time);
-        return (index, frames[index].1.clone());
+const BRAND_PNG: &[u8] = include_bytes!("../../../../resources/alula.png");
+
+// Decode once at source resolution. The tile occupies the central 3/4.
+// On About, leave two more source pixels inside the rim so linear filtering
+// never mixes the translucent black WebP shadow into the white tile.
+fn logo_tile(source: &image::RgbaImage, trim: u32) -> Arc<RenderImage> {
+    let inset = source.width() / 8 + trim;
+    let side = source.width() - 2 * inset;
+    let mut tile = image::imageops::crop_imm(source, inset, inset, side, side).to_image();
+    for pixel in tile.pixels_mut() {
+        pixel.0.swap(0, 2);
     }
-    let mark = MARK.get_or_init(|| {
-        Image::from_bytes(
-            ImageFormat::Png,
-            include_bytes!("../../../../resources/alula.png").to_vec(),
-        )
-        .to_image_data(cx.svg_renderer())
-        .expect("bundled logo")
-    });
-    (0, mark.clone())
+    Arc::new(RenderImage::new([image::Frame::new(tile)]))
 }
 
-// The app icon occupies the central 3/4 of the bundled square. Display
-// just that tile so its opaque outer matte never shows against the theme.
+fn static_tile(trim: u32) -> Arc<RenderImage> {
+    let logo = image::load_from_memory(BRAND_PNG)
+        .expect("bundled logo")
+        .into_rgba8();
+    logo_tile(&logo, trim)
+}
+
+pub(super) fn about_frame(elapsed: Option<Duration>) -> (usize, Arc<RenderImage>) {
+    type Frames = Vec<(Duration, Arc<RenderImage>)>;
+    static ANIMATION: OnceLock<Frames> = OnceLock::new();
+    static STILL: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    const TRIM: u32 = 2;
+    let Some(elapsed) = elapsed else {
+        return (0, STILL.get_or_init(|| static_tile(TRIM)).clone());
+    };
+    let frames = ANIMATION.get_or_init(|| {
+        let bytes = include_bytes!("../../../../resources/alula.webp");
+        let mut end = Duration::ZERO;
+        let decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes))
+            .expect("bundled logo");
+        decoder
+            .into_frames()
+            .map(|frame| {
+                let frame = frame.expect("bundled logo frame");
+                end += Duration::from(frame.delay());
+                (end, logo_tile(frame.buffer(), TRIM))
+            })
+            .collect()
+    });
+    let cycle = frames.last().unwrap().0.as_millis();
+    let time = elapsed.as_millis() % cycle;
+    let index = frames.partition_point(|(end, _)| end.as_millis() <= time);
+    (index, frames[index].1.clone())
+}
+
+fn project_mark() -> impl IntoElement {
+    static MARK: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    div()
+        .debug_selector(|| "alula-logo".into())
+        .size(px(84.))
+        .flex_shrink_0()
+        .child(
+            canvas(
+                |_, _, _| (),
+                |bounds, _, w, cx| {
+                    let mark = MARK.get_or_init(|| {
+                        Image::from_bytes(ImageFormat::Png, BRAND_PNG.to_vec())
+                            .to_image_data(cx.svg_renderer())
+                            .expect("bundled logo")
+                    });
+                    let _ = w.paint_image(bounds, Default::default(), mark.clone(), 0, false);
+                },
+            )
+            .size_full(),
+        )
+}
+
 fn welcome_mark() -> impl IntoElement {
     static TILE: OnceLock<Arc<RenderImage>> = OnceLock::new();
-    let tile = TILE.get_or_init(|| {
-        let logo = image::load_from_memory(include_bytes!("../../../../resources/alula.png"))
-            .expect("bundled logo");
-        let inset = logo.width() / 8;
-        let mut tile = logo
-            .crop_imm(inset, inset, 6 * inset, 6 * inset)
-            .into_rgba8();
-        for pixel in tile.pixels_mut() {
-            pixel.0.swap(0, 2);
-        }
-        Arc::new(RenderImage::new([image::Frame::new(tile)]))
-    });
+    let tile = TILE.get_or_init(|| static_tile(0));
     div()
         .debug_selector(|| "alula-logo".into())
         .size(px(56.))
@@ -106,36 +125,46 @@ pub(super) fn state_button(id: &'static str, active: bool, cx: &App) -> Button {
 }
 
 impl Workspace {
-    pub(super) fn logo(&self, animated: bool) -> impl IntoElement {
-        let start = (animated
-            && !self.settings.reduced_motion
-            && !alula_platform::prefers_reduced_motion())
-        .then_some(self.about_started);
+    pub(super) fn about_logo(&self) -> impl IntoElement {
+        let radius = px(15.);
+        let start = (!self.settings.reduced_motion && !alula_platform::prefers_reduced_motion())
+            .then_some(self.about_started);
         div()
             .debug_selector(|| "alula-logo".into())
             .size(px(84.))
             .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
             .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, w, cx| {
-                        let elapsed = start
-                            .map(|t| cx.background_executor().now().saturating_duration_since(t));
-                        let (_index, frame) = logo_frame(elapsed, cx);
-                        let painted = w.paint_image(bounds, Default::default(), frame, 0, false);
-                        #[cfg(test)]
-                        if painted.is_ok()
-                            && bounds.size.width > px(0.)
-                            && bounds.size.height > px(0.)
-                        {
-                            LOGO_FRAME.set(start.map(|_| _index));
-                        }
-                        if painted.is_ok() && start.is_some() {
-                            w.request_animation_frame();
-                        }
-                    },
-                )
-                .size(px(84.)),
+                div()
+                    .debug_selector(|| "about-logo-tile".into())
+                    .size(px(64.))
+                    .rounded(radius)
+                    .shadow_sm()
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, w, cx| {
+                                let elapsed = start.map(|t| {
+                                    cx.background_executor().now().saturating_duration_since(t)
+                                });
+                                let (_index, frame) = about_frame(elapsed);
+                                let painted = w.paint_image(bounds, radius.into(), frame, 0, false);
+                                #[cfg(test)]
+                                if painted.is_ok()
+                                    && bounds.size.width > px(0.)
+                                    && bounds.size.height > px(0.)
+                                {
+                                    LOGO_FRAME.set(start.map(|_| _index));
+                                }
+                                if painted.is_ok() && start.is_some() {
+                                    w.request_animation_frame();
+                                }
+                            },
+                        )
+                        .size_full(),
+                    ),
             )
     }
 
@@ -171,9 +200,9 @@ impl Workspace {
                 .items_center()
                 .gap_2()
                 .min_w_0()
-                .h(px(44.))
-                .px_3()
-                .rounded_lg()
+                .h(px(34.))
+                .px_2()
+                .rounded_md()
                 .border_1()
                 .border_color(cx.theme().border)
                 .cursor_pointer()
@@ -286,7 +315,7 @@ impl Workspace {
                                     .debug_selector(|| "start-watermark".into())
                                     .flex_shrink_0()
                                     .opacity(0.25)
-                                    .child(self.logo(false)),
+                                    .child(project_mark()),
                             )
                             .child(
                                 div()
@@ -297,7 +326,7 @@ impl Workspace {
                                     .gap_1()
                                     .child(
                                         div()
-                                            .text_2xl()
+                                            .text_xl()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .truncate()
                                             .child(name),
@@ -351,7 +380,7 @@ impl Workspace {
                     .child(
                         div()
                             .debug_selector(|| "start-title".into())
-                            .text_2xl()
+                            .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Alula"),
                     )
@@ -374,13 +403,12 @@ impl Workspace {
                 .p_5()
                 .child(header)
                 .child(
-                    Button::new("start-open")
+                    action_button("start-open")
                         .debug_selector(|| "start-open".into())
                         .primary()
                         .w_full()
-                        .mt_5()
-                        .h(px(40.))
-                        .rounded(px(10.))
+                        .mt_4()
+                        .h(px(32.))
                         .icon(IconName::FolderOpen)
                         .label(
                             self.shortcut_runtime
@@ -492,13 +520,14 @@ impl Workspace {
                     .gap_2()
                     .child(
                         div()
-                            .text_2xl()
+                            .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()
                             .child(name),
                     )
                     .child(
                         div()
+                            .text_sm()
                             .text_color(cx.theme().muted_foreground)
                             .truncate()
                             .child(detail),
@@ -516,10 +545,9 @@ impl Workspace {
             .flex_shrink_0()
             .when(self.can_format(), |d| {
                 d.child(
-                    Button::new("format-document")
+                    text_button("format-document")
                         .debug_selector(|| "format-document".into())
                         .ghost()
-                        .small()
                         .label(tr("格式化文档"))
                         .tooltip(tr("格式化文档 · ⇧⌥F"))
                         .on_click(cx.listener(|s, _, w, cx| s.format_document(w, cx))),
@@ -570,7 +598,7 @@ impl Workspace {
             })
             .when(is_diff && self.content_loaded, |d| {
                 d.child(
-                    Button::new("unified")
+                    text_button("unified")
                         .debug_selector(|| "diff-layout".into())
                         .label(if self.unified {
                             tr("单栏")
@@ -584,7 +612,6 @@ impl Workspace {
                         } else {
                             tr("切换为单栏差异")
                         })
-                        .small()
                         .on_click(cx.listener(|s, _, w, cx| {
                             s.set_unified(!s.unified, w, cx);
                         })),
@@ -662,7 +689,7 @@ impl Workspace {
             .flex()
             .when(!right, |d| d.flex_col().child(self.file_tabs(cx)))
             .child(div().min_w_0().min_h_0().flex_1().child(body))
-            .when(right && self.motion.fraction > 0., |d| {
+            .when(right && self.motion.right_tabs_fraction > 0., |d| {
                 self.with_right_tabs(d, cx)
             })
             .into_any_element()

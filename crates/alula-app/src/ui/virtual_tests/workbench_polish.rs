@@ -395,6 +395,10 @@ fn workbench_tree_compact_card_ref_picker_and_relative_checkout(cx: &mut TestApp
     click(win, "add-tree");
     let card = win.debug_bounds("tree-card").unwrap();
     let button = win.debug_bounds("create-tree").unwrap();
+    let cancel = win.debug_bounds("cancel-tree").unwrap();
+    assert_eq!(button.size.height, px(24.));
+    assert_eq!(cancel.size.height, button.size.height);
+    assert!(cancel.right() < button.left() && cancel.top() == button.top());
     assert!((px(8.)..px(32.)).contains(&(card.bottom() - button.bottom())));
     win.simulate_input("feature/check");
     win.simulate_keystrokes("tab cmd-a backspace");

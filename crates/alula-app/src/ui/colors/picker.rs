@@ -119,10 +119,9 @@ impl Workspace {
         })
         .p_3()
         .trigger(
-            Button::new(id)
+            text_button(id)
                 .debug_selector(move || id.into())
                 .selected(accent && self.settings.custom_accent.is_some())
-                .small()
                 .child(
                     div()
                         .size(px(14.))
@@ -337,9 +336,8 @@ impl Workspace {
                     .child(format!("#{current:06X}"))
                     .child(div().flex_1())
                     .child(
-                        Button::new("finish-color")
+                        text_button("finish-color")
                             .debug_selector(|| "finish-color".into())
-                            .small()
                             .label(if matches!(p.target, Target::Accent) {
                                 tr("应用")
                             } else {

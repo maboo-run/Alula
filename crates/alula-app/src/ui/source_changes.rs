@@ -171,7 +171,7 @@ impl Workspace {
             && self.tools.menu.is_none()
             && !self.reading.picker_open()
             && self.lookup.review.is_none()
-            && !self.terminal_maximized
+            && !self.terminal.maximized
     }
 
     fn changes_visible(&self) -> bool {

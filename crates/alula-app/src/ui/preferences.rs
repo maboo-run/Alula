@@ -167,9 +167,8 @@ impl Workspace {
         } else {
             tr("系统默认字体")
         };
-        Button::new(id)
+        text_button(id)
             .debug_selector(|| id.into())
-            .small()
             .label(current.clone().unwrap_or_else(|| default.into()))
             .w(px(220.))
             .icon(IconName::ChevronsUpDown)
@@ -241,9 +240,8 @@ impl Workspace {
                         .flex()
                         .gap_1()
                         .children([tr("经典"), tr("极光")].into_iter().enumerate().map(|(i, label)| {
-                            Button::new(("scheme", i))
+                            text_button(("scheme", i))
                                 .label(label)
-                                .small()
                                 .selected((i == 1) == self.settings.vivid_syntax)
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     s.settings.vivid_syntax = i == 1;
@@ -325,8 +323,7 @@ impl Workspace {
                 self.settings_row(
                     tr("本地符号索引"),
                     div().flex().items_center().gap_2().child(state).child(
-                        Button::new("refresh-symbols")
-                            .small()
+                        text_button("refresh-symbols")
                             .label(tr("更新索引"))
                             .disabled(self.root.is_none() || self.index_path.is_none())
                             .on_click(cx.listener(|s, _, _, cx| {
@@ -352,8 +349,7 @@ impl Workspace {
                     .justify_between()
                     .child(tr("当前项目的 Git 操作"))
                     .child(
-                        Button::new("clear-diagnostics")
-                            .small()
+                        text_button("clear-diagnostics")
                             .ghost()
                             .label(tr("清空记录"))
                             .disabled(self.log.is_empty())

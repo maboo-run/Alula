@@ -105,16 +105,23 @@ pub struct TerminalView {
 
 impl TerminalView {
     pub fn new(path: &Path, window: &mut Window, cx: &mut App) -> anyhow::Result<Entity<Self>> {
+        Self::spawn(window, cx, |rows, cols| {
+            #[cfg(all(test, unix))]
+            {
+                TerminalSession::spawn_with_shell(path, Path::new("/bin/sh"), rows, cols)
+            }
+            #[cfg(not(all(test, unix)))]
+            TerminalSession::spawn(path, rows, cols)
+        })
+    }
+
+    pub fn spawn(
+        window: &mut Window,
+        cx: &mut App,
+        start: impl FnOnce(u16, u16) -> anyhow::Result<TerminalSession>,
+    ) -> anyhow::Result<Entity<Self>> {
         let dimensions = (24, 100);
-        #[cfg(all(test, unix))]
-        let session = TerminalSession::spawn_with_shell(
-            path,
-            Path::new("/bin/sh"),
-            dimensions.0,
-            dimensions.1,
-        )?;
-        #[cfg(not(all(test, unix)))]
-        let session = TerminalSession::spawn(path, dimensions.0, dimensions.1)?;
+        let session = start(dimensions.0, dimensions.1)?;
         let screen = Arc::new(session.snapshot());
         let entity = cx.new(|cx| {
             cx.spawn_in(window, async |weak, cx| {
@@ -285,6 +292,7 @@ impl Render for TerminalView {
 
         div()
             .id("terminal-view")
+            .debug_selector(|| "terminal-view".into())
             .track_focus(&self.focus)
             .key_context("Terminal")
             .flex()

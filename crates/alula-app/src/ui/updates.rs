@@ -2,9 +2,10 @@
 use super::*;
 use alula_platform::i18n::tr;
 use alula_platform::tf;
-mod github;
+pub(super) mod github;
 use github::Version;
 
+pub(super) const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Default)]
@@ -43,7 +44,7 @@ impl State {
     }
 }
 
-async fn network<T: Send + 'static>(
+pub(super) async fn network<T: Send + 'static>(
     job: impl Future<Output = anyhow::Result<T>> + Send + 'static,
 ) -> anyhow::Result<T> {
     HTTP_RUNTIME
@@ -182,9 +183,8 @@ impl Workspace {
             .items_center()
             .gap_2()
             .child(
-                Button::new("release-page")
+                text_button("release-page")
                     .debug_selector(|| "release-page".into())
-                    .small()
                     .ghost()
                     .label(tr("发布说明"))
                     .on_click(move |_, _, cx| cx.open_url(&v.page())),
@@ -193,8 +193,7 @@ impl Workspace {
                 if let Phase::Saved(path) = &state.phase {
                     let path = path.clone();
                     d.child(
-                        Button::new("show-update")
-                            .small()
+                        text_button("show-update")
                             .label(tr("显示文件"))
                             .tooltip(path.display().to_string())
                             .on_click(cx.listener(move |s, _, _, cx| {
@@ -206,9 +205,8 @@ impl Workspace {
                     )
                 } else {
                     d.child(
-                        Button::new("download-update")
+                        text_button("download-update")
                             .debug_selector(|| "download-update".into())
-                            .small()
                             .primary()
                             .label(tr("下载更新"))
                             .tooltip(name)

@@ -1,5 +1,5 @@
 // These tests use GPUI's in-memory TestPlatform and a workspace with no settings store.
-use super::{Dialog, Overlay, Page, Workspace};
+use super::{Dialog, Overlay, Page, Workspace, motion::TerminalHost};
 use gpui::{
     AppContext, Focusable, Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
     point, px, size,
@@ -927,6 +927,7 @@ fn prompt_scroll_and_keyboard_keep_choices_visible(cx: &mut TestAppContext) {
             "{card:?}"
         );
         let save = win.debug_bounds("prompt-choice-1").unwrap();
+        assert_eq!(save.size.height, px(22.));
         let text = win.debug_bounds("prompt-detail").unwrap();
         let body = win.debug_bounds("prompt-body").unwrap();
         assert!(body.bottom() < save.top() && save.bottom() < card.bottom());
@@ -3186,7 +3187,11 @@ fn alula_brand(cx: &mut TestAppContext) {
     cx.update(|_, cx| view.update(cx, |s, _| s.settings.reduced_motion = false));
     cx.simulate_keystrokes("cmd-,");
     click(cx, "settings-about");
-    assert!(cx.debug_bounds("alula-logo").is_some());
+    let area = cx.debug_bounds("alula-logo").unwrap();
+    let tile = cx.debug_bounds("about-logo-tile").unwrap();
+    assert_eq!(area.size, size(px(84.), px(84.)));
+    assert_eq!(tile.size, size(px(64.), px(64.)));
+    assert_eq!(tile.center(), area.center());
     if !alula_platform::prefers_reduced_motion() {
         assert!(super::content::LOGO_FRAME.get().is_some());
         let first = super::content::LOGO_FRAME.get();
@@ -3203,6 +3208,7 @@ fn alula_brand(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
         assert!(super::content::LOGO_FRAME.get().is_none());
+        assert_eq!(cx.debug_bounds("about-logo-tile").unwrap(), tile);
     }
     click(cx, "copy-build");
     cx.update(|_, cx| {
@@ -3377,14 +3383,29 @@ fn alula_packaged_images() {
     let frames = decoder.into_frames().collect_frames().unwrap();
     assert!(frames.len() > 2);
     assert_ne!(frames[0].buffer(), frames[frames.len() / 2].buffer());
-    let ms: u32 = frames
-        .iter()
-        .map(|f| {
-            let (a, b) = f.delay().numer_denom_ms();
-            a / b
-        })
-        .sum();
-    assert_eq!(ms, 2000);
+    // The source WebP has a dark translucent shadow next to the tile.
+    // The four straight edges uploaded to GPUI must stay bright and opaque.
+    let check_edges = |tile: &gpui::RenderImage| {
+        let side = tile.size(0).width.0 as usize;
+        let pixels = tile.as_bytes(0).unwrap();
+        for i in side / 4..3 * side / 4 {
+            for (x, y) in [(i, 0), (i, side - 1), (0, i), (side - 1, i)] {
+                let offset = 4 * (y * side + x);
+                let pixel = &pixels[offset..offset + 4];
+                assert_eq!(pixel[3], 255, "shadow at {x},{y}");
+                assert!(pixel[..3].iter().all(|&v| v > 200), "dark rim at {x},{y}");
+            }
+        }
+    };
+    check_edges(&super::content::about_frame(None).1);
+    let mut elapsed = std::time::Duration::ZERO;
+    for (i, frame) in frames.iter().enumerate() {
+        let (index, tile) = super::content::about_frame(Some(elapsed));
+        assert_eq!(index, i);
+        check_edges(&tile);
+        elapsed += std::time::Duration::from(frame.delay());
+    }
+    assert_eq!(elapsed.as_millis(), 2000);
     let mark = image::load_from_memory(include_bytes!("../../../../resources/alula.png")).unwrap();
     assert_eq!(mark.width(), frames[0].buffer().width());
 }

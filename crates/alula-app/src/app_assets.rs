@@ -55,7 +55,9 @@ impl AppAssets {
             "icons/plus.svg",
             "icons/close.svg",
             "icons/panel-left.svg",
+            "icons/square-terminal.svg",
             "icons/alula-upload.svg",
+            "icons/alula-disconnect.svg",
         ] {
             ensure!(
                 icons.iter().any(|name| name.as_ref() == required),

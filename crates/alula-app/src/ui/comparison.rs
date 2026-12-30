@@ -527,9 +527,8 @@ impl Workspace {
         } else {
             String::new()
         };
-        let other = Button::new("compare-base")
+        let other = text_button("compare-base")
             .debug_selector(|| "compare-base".into())
-            .small()
             .label(if base.is_empty() {
                 tr("选择分支").to_owned()
             } else {
@@ -569,9 +568,8 @@ impl Workspace {
             .child("→")
             .child(right)
             .child(
-                Button::new("swap-compare")
+                text_button("swap-compare")
                     .debug_selector(|| "swap-compare".into())
-                    .small()
                     .ghost()
                     .label("⇄")
                     .disabled(self.comparison.loading || self.comparison.summary.is_none())

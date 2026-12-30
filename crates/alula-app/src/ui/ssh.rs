@@ -104,7 +104,9 @@ pub(super) struct Browser {
     focus: FocusHandle,
     local_focus: Option<FocusHandle>,
     pub(super) sidebar_hidden: bool,
-    sidebar_motion: motion::Motion,
+    motion: motion::Motion,
+    pub(super) terminal: motion::Terminals,
+    restore_terminal_focus: bool,
     owner: WeakEntity<Workspace>,
     config: Option<PathBuf>,
     state: BrowserState,
@@ -129,12 +131,84 @@ pub(super) struct Browser {
     _filter_listener: Subscription,
 }
 
+// The selected tab stays highlighted while settings owns keyboard focus.
+// Keep its local return handle out of the browser so late replies cannot
+// focus a hidden editor or authentication prompt.
+pub(super) struct SettingsOrigin {
+    local_focus: FocusHandle,
+    sidebar_input: Option<FocusHandle>,
+    was_settings: bool,
+}
+
 impl Workspace {
     pub(super) fn current_ssh(&self) -> Option<&Entity<Browser>> {
+        if self.ssh_settings.is_some() || self.changelog.active() {
+            return None;
+        }
         self.active_ssh.and_then(|i| self.ssh.get(i))
     }
 
-    fn can_select_ssh(&self, w: &Window, cx: &App) -> bool {
+    pub(super) fn open_ssh_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay != Overlay::None || !self.can_switch_project_tab(w, cx) {
+            return;
+        }
+        let Some(origin) = self.suspend_ssh(w, cx) else {
+            return;
+        };
+        self.ssh_settings = Some(origin);
+        w.dismiss_tooltips();
+        self.focus.focus(w);
+        self.nav(Page::Settings, cx);
+        cx.notify();
+    }
+
+    pub(super) fn suspend_ssh(&self, w: &Window, cx: &mut Context<Self>) -> Option<SettingsOrigin> {
+        Some(self.current_ssh()?.update(cx, |b, cx| {
+            SettingsOrigin {
+                local_focus: b.deactivate(w, cx).unwrap_or_else(|| self.focus.clone()),
+                sidebar_input: [&b.filter, &b.location]
+                    .into_iter()
+                    .map(|field| field.read(cx).focus_handle(cx))
+                    .find(|handle| handle.is_focused(w)),
+                was_settings: self.page == Page::Settings,
+            }
+        }))
+    }
+
+    pub(super) fn leave_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let origin = self.ssh_settings.take();
+        if !origin.as_ref().is_some_and(|o| o.was_settings) {
+            self.nav(self.settings_return_page, cx);
+        }
+        if let Some(origin) = origin {
+            self.resume_ssh(origin, w, cx);
+        }
+    }
+
+    pub(super) fn resume_ssh(
+        &self,
+        origin: SettingsOrigin,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(browser) = self.current_ssh() {
+            // Resume in place. Reloading the host list here would reset its scroll.
+            browser.update(cx, |b, cx| {
+                b.local_focus = Some(origin.local_focus);
+                b.apply_preferences(&self.settings, w, cx);
+                if let Some(field) = origin.sidebar_input
+                    && b.modal.is_none()
+                {
+                    field.focus(w);
+                } else {
+                    b.focus_current(w, cx);
+                }
+            });
+            cx.notify();
+        }
+    }
+
+    pub(super) fn can_switch_project_tab(&self, w: &Window, cx: &App) -> bool {
         self.dialog == Dialog::None
             && matches!(self.overlay, Overlay::None | Overlay::Projects)
             && self.tools.menu.is_none()
@@ -146,7 +220,7 @@ impl Workspace {
     // Only the project picker / File menu allocates a new browser. A tab
     // click always reuses the exact entity, even for identical host aliases.
     pub(super) fn open_ssh(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_select_ssh(w, cx) {
+        if !self.can_switch_project_tab(w, cx) {
             return;
         }
         let owner = cx.weak_entity();
@@ -173,7 +247,7 @@ impl Workspace {
     }
 
     pub(super) fn select_ssh(&mut self, id: EntityId, w: &mut Window, cx: &mut Context<Self>) {
-        if self.can_select_ssh(w, cx)
+        if self.can_switch_project_tab(w, cx)
             && let Some(i) = self.ssh.iter().position(|b| b.entity_id() == id)
         {
             self.activate_ssh(i, w, cx);
@@ -184,13 +258,24 @@ impl Workspace {
         if self.overlay == Overlay::Projects {
             self.close_overlay(w, cx);
         }
+        let from_log = self.changelog.active();
+        self.hide_changelog(true, w, cx);
+        if from_log && self.active_ssh == Some(i) && self.ssh_settings.is_none() {
+            return;
+        }
+        if self.ssh_settings.is_some() {
+            self.leave_settings(w, cx);
+            if self.active_ssh == Some(i) {
+                return;
+            }
+        }
         self.clear_symbol_hover(cx);
         w.dismiss_tooltips();
         // Only the foreground browser owns the handle for returning to local.
         // Pass it on directly instead of capturing another SSH editor's focus.
         let restore = self
             .current_ssh()
-            .and_then(|old| old.update(cx, |b, _| b.local_focus.take()))
+            .and_then(|old| old.update(cx, |b, cx| b.deactivate(w, cx)))
             .or_else(|| w.focused(cx))
             .unwrap_or_else(|| self.focus.clone());
         self.active_ssh = Some(i);
@@ -198,16 +283,7 @@ impl Workspace {
         self.ssh[i].update(cx, |b, cx| {
             b.local_focus = Some(restore);
             b.activate_on_open = false;
-            b.font_size = self.settings.font_size;
-            let numbers = !self.settings.hide_line_numbers;
-            if b.line_numbers != numbers {
-                b.line_numbers = numbers;
-                for doc in &b.documents {
-                    doc.editor.update(cx, |input, cx| {
-                        input.set_line_number(numbers, w, cx);
-                    });
-                }
-            }
+            b.apply_preferences(&self.settings, w, cx);
             b.focus_current(w, cx);
             if b.state.alias.is_empty() && b.modal.is_none() {
                 b.load_hosts(cx)
@@ -217,10 +293,14 @@ impl Workspace {
     }
 
     pub(super) fn show_local_project(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.hide_changelog(true, w, cx);
+        if self.ssh_settings.is_some() {
+            self.leave_settings(w, cx);
+        }
         let Some(i) = self.active_ssh.take() else {
             return;
         };
-        let restore = self.ssh[i].update(cx, |b, _| b.local_focus.take());
+        let restore = self.ssh[i].update(cx, |b, cx| b.deactivate(w, cx));
         restore.as_ref().unwrap_or(&self.focus).focus(w);
         cx.notify();
     }
@@ -236,14 +316,14 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_select_ssh(w, cx) {
+        if !self.can_switch_project_tab(w, cx) {
             return;
         }
         let Some(i) = self.ssh.iter().position(|b| b.entity_id() == id) else {
             return;
         };
         let ssh = self.ssh[i].clone();
-        if ssh.read(cx).needs_confirmation() || ssh.read(cx).modal.is_some() {
+        if ssh.read(cx).needs_confirmation(cx) || ssh.read(cx).modal.is_some() {
             self.activate_ssh(i, w, cx);
             if !self.ssh_modal_active(cx) {
                 ssh.update(cx, |b, cx| b.confirm(Confirm::CloseWorkspace, w, cx));
@@ -265,7 +345,7 @@ impl Workspace {
                 self.activate_ssh(neighbor, w, cx);
             }
         }
-        self.ssh.remove(i).update(cx, |b, _| b.connection = None);
+        self.ssh.remove(i).update(cx, |b, _| b.end_connection());
         if let Some(active) = &mut self.active_ssh {
             if *active > i {
                 *active -= 1;
@@ -301,6 +381,17 @@ impl Workspace {
         let handled = if action == Some("quit") {
             self.confirm_quit(w, cx);
             true
+        } else if action == Some("settings") {
+            self.open_ssh_settings(w, cx);
+            true
+        } else if action == Some("terminal") && !self.ssh_modal_active(cx) {
+            self.toggle_terminal(w, cx);
+            true
+        } else if !self.ssh_modal_active(cx)
+            && (browser.read(cx).terminal.maximized || browser.read(cx).terminal.focused(w, cx))
+        {
+            // Let the PTY receive editing keys, including shell control sequences.
+            false
         } else if action == Some("projects") && !self.ssh_modal_active(cx) {
             self.show_overlay(Overlay::Projects, w, cx);
             true
@@ -338,6 +429,8 @@ impl Workspace {
                     b.update(cx, |b, cx| b.refresh(cx))
                 }
             }))
+            .on_action(cx.listener(|s, _: &ShowSettings, w, cx| s.open_ssh_settings(w, cx)))
+            .on_action(cx.listener(|s, _: &ToggleTerminal, w, cx| s.toggle_terminal(w, cx)))
             .on_action(cx.listener(|s, _: &OpenSsh, w, cx| s.open_ssh(w, cx)))
             .on_action(cx.listener(|s, _: &OpenRepository, w, cx| {
                 if !s.ssh_modal_active(cx) {
@@ -383,7 +476,9 @@ impl Browser {
             focus: cx.focus_handle(),
             local_focus: None,
             sidebar_hidden: false,
-            sidebar_motion: motion::Motion::new(true),
+            motion: motion::Motion::new(true),
+            terminal: Default::default(),
+            restore_terminal_focus: false,
             owner,
             filter,
             location,
@@ -413,9 +508,45 @@ impl Browser {
         }
     }
 
-    pub(super) fn needs_confirmation(&self) -> bool {
-        self.busy.is_some() || self.documents.iter().any(|d| d.dirty)
+    fn apply_preferences(&mut self, settings: &Settings, w: &mut Window, cx: &mut Context<Self>) {
+        self.font_size = settings.font_size;
+        let numbers = !settings.hide_line_numbers;
+        if self.line_numbers != numbers {
+            self.line_numbers = numbers;
+            for doc in &self.documents {
+                doc.editor
+                    .update(cx, |input, cx| input.set_line_number(numbers, w, cx));
+            }
+        }
     }
+
+    fn deactivate(&mut self, w: &Window, cx: &App) -> Option<FocusHandle> {
+        self.remember_focus(w, cx);
+        self.local_focus.take()
+    }
+
+    pub(super) fn remember_focus(&mut self, w: &Window, cx: &App) {
+        self.restore_terminal_focus = self.terminal.visible && self.terminal.focused(w, cx);
+    }
+
+    fn has_active_work(&self, cx: &App) -> bool {
+        self.documents.iter().any(|d| d.dirty) || self.terminal.running(cx)
+    }
+
+    pub(super) fn needs_confirmation(&self, cx: &App) -> bool {
+        self.busy.is_some() || self.has_active_work(cx)
+    }
+
+    fn can_open_terminal(&self) -> bool {
+        self.online() && self.modal.is_none()
+    }
+
+    pub(super) fn toggle_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.can_open_terminal() {
+            self.toggle_panel(w, cx);
+        }
+    }
+
     pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_hidden = !self.sidebar_hidden;
         cx.notify();
@@ -434,6 +565,13 @@ impl Browser {
         // A background transfer or authentication request must not steal
         // focus from the local project while its reply is being processed.
         if self.local_focus.is_none() {
+            return;
+        }
+        if (std::mem::take(&mut self.restore_terminal_focus) || self.terminal.maximized)
+            && self.modal.is_none()
+            && let Some(t) = self.terminal.as_ref()
+        {
+            t.read(cx).focus_handle(cx).focus(w);
             return;
         }
         let field = match &self.modal {
@@ -565,8 +703,14 @@ impl Browser {
         }
         self.connection = Some(Connection::start(alias));
     }
-    fn disconnected(&mut self, msg: String, cx: &mut Context<Self>) {
+    fn end_connection(&mut self) {
+        self.terminal = Default::default();
+        self.restore_terminal_focus = false;
         self.connection = None;
+    }
+
+    fn disconnected(&mut self, msg: String, cx: &mut Context<Self>) {
+        self.end_connection();
         self.activate_on_open = false;
         self.reload_revision = None;
         self.busy = None;
@@ -581,7 +725,7 @@ impl Browser {
         self.fail(msg, cx)
     }
     fn leave(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.connection = None;
+        self.end_connection();
         self.activate_on_open = false;
         self.reload_revision = None;
         self.state = BrowserState::default();
@@ -765,6 +909,44 @@ impl Browser {
             }
         }
         cx.notify();
+    }
+}
+
+impl TerminalHost for Browser {
+    fn terminal_layout(&mut self) -> (&mut motion::Terminals, &mut motion::Motion) {
+        (&mut self.terminal, &mut self.motion)
+    }
+
+    fn focus_content(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus_current(w, cx);
+    }
+
+    fn change_dock(&mut self, cx: &mut Context<Self>) {
+        let _ = self.owner.update(cx, |s, cx| s.toggle_terminal_dock(cx));
+    }
+
+    fn new_terminal_hint() -> &'static str {
+        tr("在当前 SSH 主机新建终端")
+    }
+
+    fn new_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(connection) = self
+            .connection
+            .as_ref()
+            .filter(|_| self.can_open_terminal())
+        else {
+            return;
+        };
+        match TerminalView::spawn(w, cx, |rows, cols| connection.spawn_terminal(rows, cols)) {
+            Ok(view) => {
+                self.activate_on_open = false;
+                self.terminal.push(view, || {
+                    format!("SSH · {}", tabs::filename(&self.state.alias, 16))
+                });
+                cx.notify();
+            }
+            Err(e) => self.fail(format!("{e:#}"), cx),
+        }
     }
 }
 

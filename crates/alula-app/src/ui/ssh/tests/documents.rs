@@ -96,6 +96,37 @@ fn ssh_late_open_in_another_session_keeps_both_selections(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn ssh_settings_keep_focus_during_late_file_open(cx: &mut TestAppContext) {
+    let (view, win) = workspace(cx);
+    let ssh = open_pair(&view, win);
+    win.update(|w, cx| {
+        ssh.update(cx, |b, cx| {
+            b.focus.focus(w);
+            b.activate_on_open = true;
+            b.begin("Opening".into(), cx);
+        });
+    });
+    click(win, "settings");
+    click(win, "settings-query");
+    win.simulate_input("font");
+    win.update(|w, cx| {
+        ssh.update(cx, |b, cx| {
+            b.accept(Reply::Opened("/late".into(), vec![], false), w, cx);
+            assert_eq!((b.documents.len(), b.active), (3, 0));
+        });
+        let field = view.read(cx).settings_query.read(cx);
+        assert!(field.focus_handle(cx).is_focused(w));
+        assert_eq!(field.value().as_ref(), "font");
+    });
+    click(win, "settings");
+    win.update(|w, cx| {
+        assert_eq!(view.read(cx).current_ssh(), Some(&ssh));
+        let current = &ssh.read(cx).documents[0];
+        assert!(current.editor.read(cx).focus_handle(cx).is_focused(w));
+    });
+}
+
+#[gpui::test]
 fn ssh_pending_open_and_create_respect_newer_selections(cx: &mut TestAppContext) {
     let Some(server) = local_server() else { return };
     let (view, win) = workspace(cx);

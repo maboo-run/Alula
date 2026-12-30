@@ -113,17 +113,15 @@ impl Workspace {
             )
             .child(div().flex_1())
             .child(
-                Button::new("lsp-languages-all")
+                text_button("lsp-languages-all")
                     .debug_selector(|| "lsp-languages-all".into())
-                    .small()
                     .ghost()
                     .label(tr("全选"))
                     .on_click(cx.listener(|s, _, _, cx| s.select_languages(None, cx))),
             )
             .child(
-                Button::new("lsp-languages-none")
+                text_button("lsp-languages-none")
                     .debug_selector(|| "lsp-languages-none".into())
-                    .small()
                     .ghost()
                     .label(tr("清空"))
                     .on_click(

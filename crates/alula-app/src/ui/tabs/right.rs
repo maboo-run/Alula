@@ -102,13 +102,13 @@ impl Workspace {
 
     fn right_tabs_available(&self) -> bool {
         self.settings.right_tabs
-            && self.sidebar_visible()
+            && !self.reading_expanded
             && self.show_file_tabs()
             && self.lookup.review.is_none()
             && self.page != Page::Settings
             && self.overlay == Overlay::None
             && self.dialog == Dialog::None
-            && !self.terminal_maximized
+            && !self.terminal.maximized
     }
 
     pub(in crate::ui) fn toggle_right_tabs_pin(
@@ -274,7 +274,7 @@ impl Workspace {
         let fraction = if auto {
             state.fraction
         } else {
-            self.motion.fraction
+            self.motion.right_tabs_fraction
         };
         let width = state
             .resize
@@ -284,11 +284,7 @@ impl Workspace {
         let owner = cx.weak_entity();
         let resizing = state.resize.is_some();
         let open = state.open;
-        let listen = resizing
-            || auto
-                && self.sidebar_visible()
-                && self.overlay == Overlay::None
-                && self.dialog == Dialog::None;
+        let listen = resizing || auto && self.right_tabs_available();
         let events = canvas(
             move |rect, w, _| {
                 bounds.set(rect);

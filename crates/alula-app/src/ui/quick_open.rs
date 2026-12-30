@@ -190,7 +190,7 @@ impl Workspace {
         };
         let path = self.files[index].clone();
         self.close_overlay(w, cx);
-        self.terminal_maximized = false;
+        self.terminal.maximized = false;
         self.focus.focus(w);
         if self.page == Page::Code {
             self.open_from_tree(path, true, cx);

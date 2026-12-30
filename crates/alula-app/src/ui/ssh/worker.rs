@@ -96,6 +96,8 @@ pub(super) struct Connection {
     tx: Sender<Request>,
     pub(super) rx: Receiver<Reply>,
     pub(super) prompts: Receiver<Prompt>,
+    #[cfg(all(test, unix))]
+    pub(super) test_terminal: Option<PathBuf>,
     control: Arc<Control>,
 }
 
@@ -160,8 +162,34 @@ impl Connection {
             tx,
             rx,
             prompts,
+            #[cfg(all(test, unix))]
+            test_terminal: None,
             control,
         }
+    }
+
+    pub(super) fn spawn_terminal(
+        &self,
+        rows: u16,
+        cols: u16,
+    ) -> Result<alula_platform::TerminalSession> {
+        #[cfg(all(test, unix))]
+        if let Some(script) = &self.test_terminal {
+            return alula_platform::TerminalSession::spawn_with_shell(
+                script.parent().unwrap(),
+                script,
+                rows,
+                cols,
+            );
+        }
+        let session = self
+            .control
+            .session
+            .lock()
+            .unwrap()
+            .clone()
+            .context(tf!("SSH 连接已关闭", "SSH connection closed"))?;
+        session.spawn_terminal(rows, cols)
     }
 
     pub(super) fn send(&self, request: Request) -> bool {

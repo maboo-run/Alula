@@ -134,6 +134,46 @@ fn right_tabs_resize_preserves_width_draft_and_tree(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn right_tabs_stay_docked_through_left_sidebar_animation(cx: &mut TestAppContext) {
+    let (view, win) = workspace(cx);
+    win.simulate_resize(size(px(1000.), px(640.)));
+    let _repo = open_pair(&view, win);
+    win.update(|_, cx| view.update(cx, |s, _| s.settings.reduced_motion = false));
+    let panel = win.debug_bounds("right-file-tabs").unwrap();
+    let reader =
+        |win: &mut VisualTestContext| win.update(|_, cx| view.read(cx).reading.bounds[0].get());
+    let docked = reader(win);
+    let check = |win: &mut VisualTestContext, ms| {
+        advance(win, ms);
+        let pane = reader(win);
+        assert_eq!(pane.right(), docked.right());
+        assert_eq!(win.debug_bounds("right-file-tabs").unwrap(), panel);
+        pane.left()
+    };
+    click(win, "sidebar-toggle");
+    let closing = check(win, 95);
+    let closed = check(win, 200);
+    assert!(closed < closing && closing < docked.left());
+    click(win, "tab-container-0");
+    poll_until(&view, win, |s| {
+        s.content_loaded && s.content.contains("func run")
+    });
+
+    // Explicit focus mode can still hide and restore the right dock on its own.
+    win.simulate_keystrokes("shift-cmd-f12");
+    advance(win, 95);
+    let half = reader(win).right();
+    advance(win, 200);
+    assert!(docked.right() < half && half < reader(win).right());
+    win.simulate_keystrokes("shift-cmd-f12");
+    assert_eq!(check(win, 200), closed);
+
+    win.simulate_keystrokes("cmd-1");
+    let opening = check(win, 95);
+    assert!(closed < opening && opening < check(win, 200));
+}
+
+#[gpui::test]
 fn right_tabs_pin_button_keeps_the_hovered_list_and_draft(cx: &mut TestAppContext) {
     let (view, win) = workspace(cx);
     let repo = open_pair(&view, win);
@@ -213,8 +253,15 @@ fn right_tabs_pin_shortcut_respects_layout_menu_drag_and_empty_list(cx: &mut Tes
     win.simulate_keystrokes(key);
     assert!(!auto(win));
     win.simulate_mouse_up(handle, MouseButton::Left, Modifiers::default());
-    win.simulate_keystrokes("cmd-1 ctrl-alt-9 cmd-1");
+    // The right edge and its pin remain interactive with the project tree closed.
+    win.simulate_keystrokes("cmd-1 ctrl-alt-9");
+    assert!(auto(win));
+    let edge = win.debug_bounds("right-tabs-edge").unwrap();
+    move_to(win, edge.center());
+    advance(win, 180);
+    click(win, "right-tabs-pin");
     assert!(!auto(win));
+    win.simulate_keystrokes("cmd-1");
 
     click(win, "close-tab-1");
     poll_until(&view, win, |s| {
@@ -673,5 +720,18 @@ fn overflowing_list_scrolls_in_both_directions_and_reveals_the_active_file(
         assert_eq!(s.reading.tabs.paths().last(), s.selected.as_ref());
         assert_eq!(s.content, "// file 18");
     });
+    // A manual scroll away from the active file survives both left-pane changes.
+    win.update(|_, cx| view.update(cx, |s, _| s.settings.reduced_motion = true));
+    assert_eq!(wheel(win, 2000.).y, px(0.));
+    for _ in 0..2 {
+        click(win, "sidebar-toggle");
+        win.run_until_parked();
+        assert_eq!(win.debug_bounds("file-tabs").unwrap(), area);
+        win.update(|_, cx| {
+            let s = view.read(cx);
+            assert_eq!(s.file_tabs_scroll.offset().y, px(0.));
+            assert_eq!(s.content, "// file 18");
+        });
+    }
     assert_eq!(status(), before);
 }

@@ -636,9 +636,8 @@ impl Workspace {
             .pb_2()
             .flex_shrink_0()
             .child(
-                Button::new("filter-all")
+                text_button("filter-all")
                     .debug_selector(|| "filter-all".into())
-                    .small()
                     .ghost()
                     .selected(f.selected == 0)
                     .label(tf!("全部 {}", "All {}", f.masks.len()))
@@ -647,9 +646,8 @@ impl Workspace {
             .children(Category::ALL.map(|c| {
                 let count = f.counts[c as usize];
                 let id = c.id();
-                Button::new(id)
+                text_button(id)
                     .debug_selector(|| id.into())
-                    .small()
                     .ghost()
                     .selected(f.selected & c.bit() != 0)
                     .disabled(count == 0)
@@ -683,10 +681,9 @@ impl Workspace {
                             .child(Input::new(&self.query).cleanable(true)),
                     )
                     .child(
-                        Button::new("search-case")
+                        text_button("search-case")
                             .debug_selector(|| "search-case".into())
                             .label("Aa")
-                            .small()
                             .tooltip(tr("区分代码和符号大小写"))
                             .selected(self.settings.case_sensitive)
                             .on_click(cx.listener(|s, _, _, cx| {
@@ -696,10 +693,9 @@ impl Workspace {
                             })),
                     )
                     .child(
-                        Button::new("search-word")
+                        text_button("search-word")
                             .debug_selector(|| "search-word".into())
                             .label(tr("全词"))
-                            .small()
                             .selected(self.settings.whole_word)
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.settings.whole_word = !s.settings.whole_word;
@@ -708,10 +704,9 @@ impl Workspace {
                             })),
                     )
                     .child(
-                        Button::new("search-regex")
+                        text_button("search-regex")
                             .debug_selector(|| "search-regex".into())
                             .label(".*")
-                            .small()
                             .tooltip(tr("正则表达式 · 按行搜索正文"))
                             .selected(self.search_regex)
                             .on_click(cx.listener(|s, _, _, cx| {

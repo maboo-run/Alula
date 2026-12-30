@@ -169,9 +169,8 @@ impl Workspace {
             return Some(
                 banner
                     .child(
-                        Button::new("disk-retry")
+                        text_button("disk-retry")
                             .debug_selector(|| "disk-retry".into())
-                            .small()
                             .label(tr("重新检查"))
                             .tooltip(reason.clone())
                             .disabled(disabled)
@@ -187,26 +186,23 @@ impl Workspace {
         Some(
             banner
                 .child(
-                    Button::new("disk-compare")
+                    text_button("disk-compare")
                         .debug_selector(|| "disk-compare".into())
-                        .small()
                         .label(tr("对比差异"))
                         .disabled(disabled)
                         .on_click(cx.listener(|s, _, w, cx| s.review_disk(w, cx))),
                 )
                 .child(
-                    Button::new("disk-reload")
+                    text_button("disk-reload")
                         .debug_selector(|| "disk-reload".into())
-                        .small()
                         .label(tr("重新加载"))
                         .disabled(disabled)
                         .on_click(cx.listener(|s, _, w, cx| s.confirm_disk(false, w, cx))),
                 )
                 .when(self.tools.modified, |d| {
                     d.child(
-                        Button::new("disk-overwrite")
+                        text_button("disk-overwrite")
                             .debug_selector(|| "disk-overwrite".into())
-                            .small()
                             .danger()
                             .outline()
                             .label(tr("覆盖保存"))

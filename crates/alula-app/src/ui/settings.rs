@@ -93,7 +93,7 @@ impl Workspace {
             "terminal-size" | "terminal-appearance" => {
                 crate::terminal_ui::configure(&self.settings, cx)
             }
-            "terminal-right-setting" => self.terminal_maximized = false,
+            "terminal-right-setting" => self.terminal.maximized = false,
             "theme" | "accent" | "ui-size" | "code-size" => self.apply_theme(w, cx),
             "restore-reading" if !self.settings.restore_reading => {
                 self.settings.workspace.clear();
@@ -115,6 +115,7 @@ impl Workspace {
             "tab-placement" => {
                 self.tab_move = None;
                 self.file_tabs_scroll = ScrollHandle::new();
+                self.reading.tab_layout.set(None);
             }
             "tab-limit" => {
                 if let Some(path) = self.session.current() {
@@ -247,9 +248,8 @@ impl Workspace {
                     d.child(format!("{} em", self.settings.markdown_measure))
                 })
                 .children(labels.iter().enumerate().map(|(i, &label)| {
-                    Button::new((id, i))
+                    text_button((id, i))
                         .debug_selector(|| format!("{id}-{i}"))
-                        .small()
                         .label(tr(label))
                         .selected(i == value)
                         .on_click(cx.listener(change(set, i)))
@@ -293,8 +293,7 @@ impl Workspace {
                             .child(Input::new(&self.number_field).small())
                             .into_any_element()
                     } else {
-                        Button::new(id)
-                            .small()
+                        text_button(id)
                             .ghost()
                             .min_w(px(68.))
                             .when(id.starts_with("lsp-"), |b| b.w(rems(6.5)))
@@ -329,9 +328,8 @@ impl Workspace {
             }
             Control::MarkdownTheme => self.markdown_themes(cx),
             Control::Font(target) => self.font_picker(target, cx),
-            Control::ClearRecent => Button::new(id)
+            Control::ClearRecent => text_button(id)
                 .debug_selector(|| id.into())
-                .small()
                 .label(tf!(
                     "清空 ({})",
                     "Clear ({})",
@@ -345,8 +343,7 @@ impl Workspace {
                     cx.notify()
                 }))
                 .into_any_element(),
-            Control::ShowConfig => Button::new(id)
-                .small()
+            Control::ShowConfig => text_button(id)
                 .label(tr("显示设置文件"))
                 .icon(IconName::ExternalLink)
                 .disabled(self.settings_store.is_none())
@@ -364,9 +361,22 @@ impl Workspace {
     }
 
     fn about_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let version = Button::new("copy-build")
+        let github = text_button("about-github")
+            .debug_selector(|| "about-github".into())
+            .link()
+            .px_0()
+            .label("maboorun/alula")
+            .tooltip(tr("在浏览器中打开 GitHub 仓库"))
+            .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY")));
+        let changelog = text_button("about-changelog")
+            .debug_selector(|| "about-changelog".into())
+            .link()
+            .px_0()
+            .label(tr("查看"))
+            .tooltip(tr("在新标签页中查看更新日志"))
+            .on_click(cx.listener(|s, _, w, cx| s.open_changelog(w, cx)));
+        let version = text_button("copy-build")
             .debug_selector(|| "copy-build".into())
-            .small()
             .ghost()
             .label(format!("{}{}", tr("版本 "), env!("CARGO_PKG_VERSION")))
             .tooltip(tr("复制版本信息"))
@@ -377,9 +387,8 @@ impl Workspace {
                 s.toast(tr("已复制版本信息"), cx);
                 cx.notify();
             }));
-        let check = Button::new("check-updates")
+        let check = text_button("check-updates")
             .debug_selector(|| "check-updates".into())
-            .small()
             .label(if self.updates.checking() {
                 tr("正在检查…")
             } else {
@@ -403,28 +412,38 @@ impl Workspace {
             .flex_col()
             .items_center()
             .gap_2()
-            .py_5()
-            .child(self.logo(true))
-            .child(
-                div()
-                    .text_2xl()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Alula"),
-            )
+            .py_3()
+            .child(self.about_logo())
+            .child(div().text_xl().font_weight(FontWeight::BOLD).child("Alula"))
             .child(version)
             .child(check)
             .children(self.update_notice(true, cx))
             .child(
                 card(cx)
+                    .debug_selector(|| "about-details".into())
                     .mt_4()
-                    .w_full()
-                    .max_w(px(480.))
+                    .w(px(480.))
+                    .max_w_full()
+                    .flex_shrink_0()
+                    .whitespace_normal()
                     .child(Self::preference_row(
                         tr("自动检查更新"),
                         Some(tr("启动时及每隔 24 小时检查 GitHub 正式版，下载前会询问你")),
                         automatic,
                         cx,
                     ))
+                    .child(
+                        Self::preference_row("Github", None, github, cx)
+                            .py_2()
+                            .border_t_1()
+                            .border_color(cx.theme().border),
+                    )
+                    .child(
+                        Self::preference_row(tr("更新日志"), None, changelog, cx)
+                            .py_2()
+                            .border_t_1()
+                            .border_color(cx.theme().border),
+                    )
                     .child(
                         div()
                             .debug_selector(|| "about-license".into())
@@ -566,17 +585,19 @@ impl Workspace {
             (Section::Logs, tr("日志 诊断 符号索引")),
             (
                 Section::About,
-                tr("关于 版本 开源许可 MIT 检查更新 启动时自动检查更新"),
+                tr(
+                    "关于 版本历史 更新日志 GitHub maboorun/alula 项目仓库 开源许可 MIT 检查更新 启动时自动检查更新",
+                ),
             ),
         ] {
             if searching && matches(keywords) {
                 found = true;
                 content = content.child(
-                    Button::new(("find-page", section as usize))
+                    action_button(("find-page", section as usize))
                         .debug_selector(|| format!("find-{}", section.meta().0))
                         .mt_3()
                         .label(if section == Section::About {
-                            tr("关于  ›  版本、检查更新与开源许可").to_owned()
+                            tr("关于  ›  版本、检查更新、更新日志、GitHub 与开源许可").to_owned()
                         } else if section == Section::Languages {
                             tr("语言与工具链  ›  SDK 与语言服务器").to_owned()
                         } else {
@@ -658,12 +679,14 @@ impl Workspace {
                                     div()
                                         .id(id)
                                         .debug_selector(|| format!("settings-{id}"))
-                                        .px_3()
+                                        .pl_2()
+                                        .pr_1()
                                         .h(px(36.))
                                         .mb_1()
-                                        .rounded_lg()
+                                        .rounded_md()
                                         .flex()
-                                        .gap_3()
+                                        .text_sm()
+                                        .gap_2()
                                         .items_center()
                                         .cursor_pointer()
                                         .when(!searching && page == section, |d| {
@@ -672,7 +695,7 @@ impl Workspace {
                                         })
                                         .hover(|d| d.bg(cx.theme().accent))
                                         .child(Icon::new(icon).small())
-                                        .child(label)
+                                        .child(div().min_w_0().truncate().child(label))
                                         .on_click(cx.listener(move |s, _, w, cx| {
                                             s.choose_section(section, w, cx)
                                         }))
@@ -718,14 +741,13 @@ impl Workspace {
                                         },
                                     ))
                                     .child(
-                                        Button::new("back-workspace")
+                                        text_button("back-workspace")
                                             .debug_selector(|| "back-workspace".into())
-                                            .small()
                                             .label(tr("返回工作台"))
                                             .on_click(cx.listener(|s, _, w, cx| {
                                                 s.settings_query
                                                     .update(cx, |i, cx| i.set_value("", w, cx));
-                                                s.nav(s.settings_return_page, cx)
+                                                s.leave_settings(w, cx)
                                             })),
                                     ),
                             ),
@@ -780,8 +802,7 @@ impl Workspace {
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.settings_git)))
                     .child(
-                        Button::new("save-git")
-                            .small()
+                        text_button("save-git")
                             .label(tr("保存"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|s, _, _, cx| {

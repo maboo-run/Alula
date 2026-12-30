@@ -1113,10 +1113,9 @@ impl Workspace {
                     .w_full()
                     .gap_1()
                     .child(
-                        Button::new("sidebar-commit")
+                        text_button("sidebar-commit")
                             .debug_selector(|| "sidebar-commit".into())
                             .primary()
-                            .small()
                             .flex_1()
                             .min_w_0()
                             .label(tr("提交"))
@@ -1131,10 +1130,9 @@ impl Workspace {
                             .on_click(cx.listener(|s, _, _, cx| s.commit_draft(false, cx))),
                     )
                     .child(
-                        Button::new("commit-review-push")
+                        text_button("commit-review-push")
                             .debug_selector(|| "commit-review-push".into())
                             .outline()
-                            .small()
                             .flex_1()
                             .min_w_0()
                             .label(tr("提交并推送"))

@@ -4,6 +4,8 @@ mod documents;
 mod inputs;
 mod menu;
 mod sidebar;
+#[cfg(unix)]
+mod terminal;
 
 use super::{Browser, Modal, Prompt, PromptKind, Reply, Request, join};
 use crate::ui::{
@@ -123,6 +125,7 @@ fn assert_footer(view: &Entity<Workspace>, win: &mut VisualTestContext, expected
         ("ssh-reload", has_file),
         ("ssh-download", has_file),
         ("ssh-save", has_file),
+        ("terminal", online),
         ("ssh-upload", online),
         ("ssh-reconnect", !online),
         ("ssh-end", true),
@@ -549,7 +552,12 @@ fn ssh_tabs_scroll_in_one_row_and_close_independently(cx: &mut TestAppContext) {
     let plus = win.debug_bounds("add-project").unwrap();
     let toolbar = win.debug_bounds("workspace-toolbar").unwrap();
     assert!(scroll.max_offset().width > px(0.));
-    assert!(strip.right() <= plus.left() && plus.right() <= toolbar.right());
+    let gear = win.debug_bounds("settings").unwrap();
+    assert!(strip.right() <= plus.left() && plus.right() <= gear.left());
+    assert!(gear.right() <= toolbar.right());
+    click(win, "settings");
+    click(win, "back-workspace");
+    win.update(|_, cx| assert_eq!(view.read(cx).current_ssh(), Some(&tabs[9])));
     let last = win.debug_bounds("ssh-active-label-9").unwrap();
     assert!(strip.contains(&last.center()) && toolbar.contains(&last.center()));
     win.simulate_event(ScrollWheelEvent {
@@ -1360,7 +1368,7 @@ fn ssh_edit_transfer_conflict_and_resume(cx: &mut TestAppContext) {
             assert!(!s.error.is_empty());
             s.accept(Reply::Closed("lost connection".into()), w, cx);
             assert!(!s.online());
-            assert!(s.needs_confirmation());
+            assert!(s.needs_confirmation(cx));
         })
     });
     assert_footer(&view, win, &endpoint);

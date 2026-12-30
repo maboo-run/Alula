@@ -1,8 +1,9 @@
 //! OpenSSH owns authentication, known_hosts, jump hosts, and transport.
 //! A new, private IPC connection carries each askpass exchange. Neither the
 //! user's answer nor an authentication token is put in the environment.
-use crate::{process::ProcessGroup, tf};
+use crate::{TerminalSession, process::ProcessGroup, tf};
 use anyhow::{Context, Result, ensure};
+use portable_pty::CommandBuilder;
 use std::{
     env,
     io::{self, Read, Write},
@@ -45,6 +46,7 @@ pub struct Prompt {
 
 pub struct Session {
     state: Arc<State>,
+    terminal: CommandBuilder,
 }
 
 struct State {
@@ -52,6 +54,76 @@ struct State {
     endpoint: PathBuf,
     stopped: AtomicBool,
     stderr: Mutex<Vec<u8>>,
+}
+
+fn ssh_commands(
+    ssh: &Path,
+    alias: &str,
+    config: Option<&Path>,
+    _listener: &ipc::Listener,
+) -> (Command, CommandBuilder) {
+    // Never inherit local/remote commands, unrelated forwards or a shared
+    // control socket from the user's config.
+    let options = [
+        "-a",
+        "-x",
+        "-oClearAllForwardings=yes",
+        "-oPermitLocalCommand=no",
+        "-oRemoteCommand=none",
+        "-oStrictHostKeyChecking=ask",
+        "-oNoHostAuthenticationForLocalhost=no",
+        "-oVerifyHostKeyDNS=no",
+        "-oBatchMode=no",
+        "-oConnectTimeout=15",
+        "-oServerAliveInterval=15",
+        "-oServerAliveCountMax=3",
+        // These options appeared in OpenSSH 8.7.
+        "-oIgnoreUnknown=ForkAfterAuthentication,StdinNull,SessionType",
+        "-oForkAfterAuthentication=no",
+        "-oStdinNull=no",
+    ];
+    let mut sftp = Command::new(ssh);
+    let mut terminal = CommandBuilder::new(ssh);
+    if let Some(config) = config {
+        sftp.arg("-F").arg(config);
+        #[cfg(windows)]
+        {
+            terminal.arg("-F");
+            terminal.arg(config);
+        }
+    }
+    sftp.args(options).args(["-T", "-s"]);
+    terminal.args(options);
+    terminal.args([
+        "-tt",
+        "-e",
+        "none",
+        "-oSessionType=default",
+        "-oControlMaster=no",
+    ]);
+    terminal.env("SSH_ASKPASS_REQUIRE", "never");
+    #[cfg(unix)]
+    {
+        // One private 0700 directory per connection, even for identical
+        // aliases. The SFTP process owns the socket for its entire lifetime.
+        let socket = _listener.path().with_file_name("master");
+        sftp.args(["-oControlMaster=yes", "-oControlPersist=no", "-S"])
+            .arg(&socket);
+        // ssh normally retries a regular connection if the master disappears.
+        // Ignore any changed Host block and fail closed on that race.
+        terminal.args(["-F", "none", "-oProxyCommand=/usr/bin/false", "-S"]);
+        terminal.arg(socket);
+    }
+    #[cfg(windows)]
+    {
+        // Win32-OpenSSH has no multiplexing. Authenticate the same alias in
+        // the PTY, never forwarding the SFTP askpass endpoint or its answers.
+        sftp.args(["-oControlMaster=no", "-oControlPath=none"]);
+        terminal.arg("-oControlPath=none");
+    }
+    sftp.args(["--", alias, "sftp"]);
+    terminal.args(["--", alias]);
+    (sftp, terminal)
 }
 
 impl Session {
@@ -65,42 +137,28 @@ impl Session {
         config: Option<&Path>,
     ) -> Result<(Self, ChildStdout, ChildStdin)> {
         super::config::validate_alias(alias)?;
-        let mut cmd = Command::new(ipc::ssh_path()?);
-        if let Some(config) = config {
-            cmd.arg("-F").arg(config);
-        }
-        // Avoid reusing an existing control socket or allowing a Host block
-        // to run a local/remote command or establish unrelated forwards.
-        cmd.args([
-            "-T",
-            "-a",
-            "-x",
-            "-s",
-            "-oClearAllForwardings=yes",
-            "-oPermitLocalCommand=no",
-            "-oRemoteCommand=none",
-            "-oControlMaster=no",
-            "-oControlPath=none",
-            "-oStrictHostKeyChecking=ask",
-            "-oNoHostAuthenticationForLocalhost=no",
-            "-oVerifyHostKeyDNS=no",
-            "-oBatchMode=no",
-            "-oConnectTimeout=15",
-            "-oServerAliveInterval=15",
-            "-oServerAliveCountMax=3",
-            // These two options appeared in OpenSSH 8.7.
-            "-oIgnoreUnknown=ForkAfterAuthentication,StdinNull",
-            "-oForkAfterAuthentication=no",
-            "-oStdinNull=no",
-            "--",
-            alias,
-            "sftp",
-        ]);
-        Self::start(cmd, prompts)
+        let listener = ipc::Listener::new()?;
+        let (cmd, terminal) = ssh_commands(&ipc::ssh_path()?, alias, config, &listener);
+        Self::start(cmd, prompts, listener, terminal)
     }
 
-    fn start(mut cmd: Command, prompts: Sender<Prompt>) -> Result<(Self, ChildStdout, ChildStdin)> {
-        let listener = ipc::Listener::new()?;
+    /// Start OpenSSH itself as the PTY child. Logging out or failing to
+    /// connect must end this terminal without exposing a local shell.
+    pub fn spawn_terminal(&self, rows: u16, cols: u16) -> Result<TerminalSession> {
+        ensure!(
+            !self.exited(),
+            tf!("SSH 连接已关闭", "SSH connection closed")
+        );
+        TerminalSession::spawn_command(self.terminal.clone(), rows, cols)
+            .with_context(|| tf!("无法启动 SSH 终端", "Could not start SSH terminal"))
+    }
+
+    fn start(
+        mut cmd: Command,
+        prompts: Sender<Prompt>,
+        listener: ipc::Listener,
+        terminal: CommandBuilder,
+    ) -> Result<(Self, ChildStdout, ChildStdin)> {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -122,6 +180,7 @@ impl Session {
         });
         let session = Self {
             state: state.clone(),
+            terminal,
         };
         let owner = Arc::downgrade(&state);
         thread::Builder::new()

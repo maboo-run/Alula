@@ -1,5 +1,6 @@
 //! The release workflow publishes vX.Y.Z tags with a platform archive and a
 //! sha256sum sidecar. Never use server-provided file names as local paths.
+use super::RELEASES;
 use alula_platform::i18n::tr;
 use alula_platform::tf;
 use anyhow::{Context as _, Result, anyhow, ensure};
@@ -7,7 +8,22 @@ use reqwest::{Client, Url, header, redirect};
 use sha2::{Digest, Sha256};
 use std::{io::Write, path::Path, time::Duration};
 
-const RELEASES: &str = "https://github.com/maboo-run/Alula/releases";
+mod notes;
+pub(in crate::ui) use notes::releases;
+
+#[derive(Clone, Debug)]
+pub(in crate::ui) struct Release {
+    pub version: String,
+    pub date: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::ui) struct Feed {
+    pub releases: Vec<Release>,
+    pub recent_only: bool,
+}
+
 const MAX_SIZE: usize = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

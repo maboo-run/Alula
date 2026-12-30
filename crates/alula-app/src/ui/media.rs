@@ -114,9 +114,8 @@ impl Workspace {
                 );
             }
             bar = bar.child(
-                Button::new("markdown-toggle")
+                text_button("markdown-toggle")
                     .debug_selector(|| "markdown-toggle".into())
-                    .small()
                     .ghost()
                     .label(if self.rendered.is_some() {
                         tr("源码")

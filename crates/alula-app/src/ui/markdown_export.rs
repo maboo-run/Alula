@@ -33,9 +33,8 @@ impl Format {
 impl Workspace {
     pub(super) fn markdown_export_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.weak_entity();
-        Button::new("markdown-export")
+        text_button("markdown-export")
             .debug_selector(|| "markdown-export".into())
-            .small()
             .ghost()
             .label(tr("导出"))
             .tooltip(tr("导出当前内容，包含未保存的编辑"))

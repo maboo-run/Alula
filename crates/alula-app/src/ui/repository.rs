@@ -264,7 +264,6 @@ impl Workspace {
         self.parked_merge = None;
         self.saved_merges.clear();
         self.search_cancel.store(true, Ordering::Relaxed);
-        self.terminal_maximized = false;
         self.terminal = Default::default();
         self.root = Some(path.clone());
         self.snapshot = None;

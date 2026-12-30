@@ -9,6 +9,17 @@ pub(super) mod drag;
 mod list;
 pub(super) mod right;
 
+// Keep the last active slot with the project. Collapsing the tree replaces
+// the split container, which would discard window-local element state.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct ActiveTabLayout {
+    index: usize,
+    start: Pixels,
+    length: Pixels,
+    viewport: Pixels,
+    vertical: bool,
+}
+
 pub(super) struct DragLabel(pub PathBuf);
 impl Render for DragLabel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -59,7 +70,10 @@ pub(super) fn strip_tab(id: (&'static str, usize), active: bool, cx: &App) -> St
 }
 
 fn tab_button(id: (&'static str, usize), active: bool, vertical: bool, cx: &App) -> Stateful<Div> {
-    let project = matches!(id.0, "project" | "ssh-project" | "local-workspace");
+    let project = matches!(
+        id.0,
+        "project" | "ssh-project" | "local-workspace" | "changelog"
+    );
     div()
         .debug_selector(|| format!("{}-{}", id.0, id.1))
         .id(id)
@@ -629,6 +643,7 @@ impl Workspace {
             .position(|p| !self.editing_conflict && self.selected.as_ref() == Some(p));
         let scroll = self.file_tabs_scroll.clone();
         let dragging = self.tab_move.is_some();
+        let previous = self.reading.tab_layout.clone();
         div()
             .flex()
             .flex_col()
@@ -686,37 +701,34 @@ impl Workspace {
                             return;
                         };
                         let bounds = scroll.bounds();
-                        let previous = w.use_state(cx, |_, _| std::cell::Cell::new(None));
-                        // A horizontal slide or resize doesn't change a vertical slot.
-                        let layout = Some(if scroll_y {
+                        let offset = scroll.offset();
+                        let (start, length, viewport, shift) = if scroll_y {
                             (
-                                index,
                                 slot.top() - bounds.top(),
                                 slot.size.height,
                                 bounds.size.height,
-                                true,
+                                offset.y,
                             )
                         } else {
                             (
-                                index,
                                 slot.left() - bounds.left(),
                                 slot.size.width,
                                 bounds.size.width,
-                                false,
+                                offset.x,
                             )
+                        };
+                        let layout = Some(ActiveTabLayout {
+                            index,
+                            start,
+                            length,
+                            viewport,
+                            vertical: scroll_y,
                         });
-                        if previous.read(cx).replace(layout) == layout {
+                        if previous.replace(layout) == layout {
                             return;
                         }
-                        let offset = scroll.offset();
-                        let clipped = if scroll_y {
-                            slot.top() + offset.y < bounds.top()
-                                || slot.bottom() + offset.y > bounds.bottom()
-                        } else {
-                            slot.left() + offset.x < bounds.left()
-                                || slot.right() + offset.x > bounds.right()
-                        };
-                        if clipped {
+                        let start = start + shift;
+                        if start < px(0.) || start + length > viewport {
                             scroll.scroll_to_item(index);
                             let view = w.current_view();
                             cx.defer(move |cx| cx.notify(view));

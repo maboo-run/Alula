@@ -170,6 +170,11 @@ impl Workspace {
         self.parked.remove(path);
         self.release_memory_at = Some(cx.background_executor().now() + Duration::from_secs(5));
         if active {
+            self.hide_changelog(true, window, cx);
+            // Closing the underlying project replaces its page and settings return target.
+            if self.ssh_settings.is_some() {
+                self.leave_settings(window, cx);
+            }
             // Do not park a project that was explicitly closed.
             self.snapshot = None;
             self.review_repo = None;
@@ -179,8 +184,6 @@ impl Workspace {
             self.reading = Default::default();
             self.expanded.clear();
             self.terminal = Default::default();
-            self.terminal_visible = false;
-            self.terminal_maximized = false;
             if let Some(next) = self.projects.last().cloned() {
                 self.load_project(next, false, Some(window), cx);
             } else {

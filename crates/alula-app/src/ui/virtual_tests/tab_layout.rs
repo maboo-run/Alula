@@ -2,7 +2,7 @@ use super::*;
 use gpui::VisualTestContext;
 
 #[gpui::test]
-fn tab_layout_setting_reclaims_both_sides_and_preserves_drafts(cx: &mut TestAppContext) {
+fn tab_layout_left_sidebar_preserves_right_tabs_and_drafts(cx: &mut TestAppContext) {
     let (view, win) = workspace(cx);
     let dir = test_repo(&view, win);
     let status = || compare::git(dir.path(), &["status", "--porcelain"]);
@@ -47,9 +47,11 @@ fn tab_layout_setting_reclaims_both_sides_and_preserves_drafts(cx: &mut TestAppC
     assert!(tabs.contains(&win.debug_bounds("dirty-tab-0").unwrap().center()));
     for _ in 0..2 {
         click(win, "sidebar-toggle");
-        let full = pane(win);
-        assert!(full.left() < reader.left() && full.right() > reader.right() + px(150.));
-        click(win, "sidebar-toggle");
+        let wider = pane(win);
+        assert!(wider.left() < reader.left());
+        assert_eq!(wider.right(), reader.right());
+        assert_eq!(win.debug_bounds("right-file-tabs").unwrap(), tabs);
+        win.simulate_keystrokes("cmd-1");
         assert_eq!(pane(win), reader);
     }
     win.simulate_resize(size(px(820.), px(570.)));

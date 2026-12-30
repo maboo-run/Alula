@@ -346,9 +346,8 @@ impl Workspace {
                     .items_center()
                     .gap_2()
                     .child(
-                        Button::new("image-file")
+                        text_button("image-file")
                             .debug_selector(|| "image-file".into())
-                            .small()
                             .ghost()
                             .icon(IconName::Folder)
                             .label(tr("选择本地图片…"))
@@ -358,16 +357,14 @@ impl Workspace {
                     )
                     .child(div().flex_1())
                     .child(
-                        Button::new("image-cancel")
-                            .small()
+                        text_button("image-cancel")
                             .ghost()
                             .label(tr("取消"))
                             .on_click(cx.listener(|s, _, w, cx| s.close_image_prompt(w, cx))),
                     )
                     .child(
-                        Button::new("image-apply")
+                        text_button("image-apply")
                             .debug_selector(|| "image-apply".into())
-                            .small()
                             .primary()
                             .label(if editing { tr("应用") } else { tr("插入") })
                             .on_click(cx.listener(|s, _, w, cx| s.apply_image_url(w, cx))),

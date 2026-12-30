@@ -36,7 +36,6 @@ pub(super) struct Project {
     expanded: BTreeSet<PathBuf>,
     drafts: HashMap<PathBuf, merge::MergeDraft>,
     pub terminal: motion::Terminals,
-    terminal_visible: bool,
     query: String,
     search_scope: String,
     search_regex: bool,
@@ -115,7 +114,6 @@ impl Workspace {
                     expanded: std::mem::take(&mut self.expanded),
                     drafts: std::mem::take(&mut self.saved_merges),
                     terminal: std::mem::take(&mut self.terminal),
-                    terminal_visible: self.terminal_visible,
                     query: self.query.read(cx).value().to_string(),
                     search_scope: self.search_scope.read(cx).value().to_string(),
                     search_regex: self.search_regex,
@@ -158,10 +156,12 @@ impl Workspace {
         self.restore_project(root.to_owned(), w, cx);
         let now = cx.background_executor().now();
         self.motion.tab_frame(self.sidebar_tab(), true, now, w);
-        self.motion.frame(self.sidebar_visible(), true, w);
+        self.motion
+            .frame(self.sidebar_visible(), self.reading_expanded, true, now, w);
         self.motion.terminal_frame(
-            self.terminal_visible && self.terminal.is_some() && !self.reading_expanded,
+            self.terminal.visible && self.terminal.is_some() && !self.reading_expanded,
             true,
+            now,
             w,
         );
         if tree_settings != self.tree_settings() {
@@ -206,7 +206,7 @@ impl Workspace {
         self.expanded = project.expanded;
         self.saved_merges = project.drafts;
         self.terminal = project.terminal;
-        self.terminal_visible = project.terminal_visible;
+        self.terminal.maximized = false;
         if self.overlay != Overlay::Search {
             search::replace_input(&self.query, project.query, w, cx);
             self.recent_search = project.recent_search;
@@ -279,21 +279,31 @@ impl Workspace {
             .min_w_0()
             .items_center()
             .gap_1()
-            .when(self.projects.is_empty() && !self.ssh.is_empty(), |d| {
-                d.child(
-                    tabs::strip_tab(("local-workspace", 0), self.active_ssh.is_none(), cx)
+            .when(
+                self.projects.is_empty() && (!self.ssh.is_empty() || self.changelog.is_open()),
+                |d| {
+                    d.child(
+                        tabs::strip_tab(
+                            ("local-workspace", 0),
+                            self.active_ssh.is_none() && !self.changelog.active(),
+                            cx,
+                        )
                         .debug_selector(|| "ssh-local".into())
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .px_2()
                         .child(tr("本地工作区"))
-                        .tooltip(|w, cx| {
-                            gpui_component::tooltip::Tooltip::new(tr(
-                                "返回本地，保留远程会话和草稿",
-                            ))
-                            .build(w, cx)
+                        .tooltip({
+                            let label = if self.ssh.is_empty() {
+                                tr("返回工作台")
+                            } else {
+                                tr("返回本地，保留远程会话和草稿")
+                            };
+                            move |w, cx| gpui_component::tooltip::Tooltip::new(label).build(w, cx)
                         })
                         .on_click(cx.listener(|s, _, w, cx| s.show_local_project(w, cx))),
-                )
-            })
+                    )
+                },
+            )
             .child(
                 div()
                     .id("project-tabs")
@@ -306,7 +316,9 @@ impl Workspace {
                         d.min_w(px(100.))
                     })
                     .children(self.projects.iter().enumerate().map(|(i, path)| {
-                        let active = self.active_ssh.is_none() && self.root.as_ref() == Some(path);
+                        let active = self.active_ssh.is_none()
+                            && !self.changelog.active()
+                            && self.root.as_ref() == Some(path);
                         let tab = tabs::strip_tab(("project", i), active, cx);
                         let p = path.clone();
                         let name = path.file_name().unwrap_or_default();
@@ -391,11 +403,25 @@ impl Workspace {
             )
             // Keep the shared add button outside both scrolling strips.
             .when(!self.ssh.is_empty(), |d| d.child(self.ssh_project_tabs(cx)))
+            .when(self.changelog.is_open(), |d| {
+                d.child(self.changelog_tab(cx))
+            })
             .child(
                 gpui_component::popover::Popover::new("recent-projects")
                     .trigger(
                         Button::new("add-project")
                             .debug_selector(|| "add-project".into())
+                            // The popover takes focus before on_open_change fires.
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|s, _, w, cx| {
+                                    if s.overlay == Overlay::None
+                                        && let Some(b) = s.current_ssh()
+                                    {
+                                        b.update(cx, |b, cx| b.remember_focus(w, cx));
+                                    }
+                                }),
+                            )
                             .small()
                             .ghost()
                             .icon(IconName::Plus)
@@ -445,7 +471,7 @@ impl Workspace {
             .gap_1()
             .min_w(px(if self.ssh.len() > 1 { 204. } else { 90. }))
             .children(self.ssh.iter().enumerate().map(|(i, browser)| {
-                let active = self.active_ssh == Some(i);
+                let active = self.active_ssh == Some(i) && !self.changelog.active();
                 let id = browser.entity_id();
                 let key = id.as_u64() as usize;
                 let label = &labels[i];
@@ -508,7 +534,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if overlay == Overlay::Projects && self.active_ssh.is_some() {
+        if overlay == Overlay::Projects && (self.active_ssh.is_some() || self.changelog.active()) {
             if !self.ssh_modal_active(cx) {
                 self.overlay = Overlay::Projects;
                 self.focus.focus(w);
@@ -596,7 +622,7 @@ impl Workspace {
         if self.overlay == Overlay::Projects {
             if let Some(browser) = self.current_ssh() {
                 browser.update(cx, |b, cx| b.focus_current(w, cx));
-            } else if self.page == Page::Code && self.tools.editing {
+            } else if !self.changelog.active() && self.page == Page::Code && self.tools.editing {
                 // activate_ssh takes this focus handle to restore on return.
                 self.reader.read(cx).focus_handle(cx).focus(w);
             } else {

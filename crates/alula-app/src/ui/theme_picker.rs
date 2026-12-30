@@ -221,9 +221,8 @@ impl Workspace {
         gpui_component::popover::Popover::new("theme-popup")
             .p_1()
             .trigger(
-                Button::new("theme-picker")
+                text_button("theme-picker")
                     .debug_selector(|| format!("{prefix}-theme-picker"))
-                    .small()
                     .tooltip(title.to_owned())
                     .child(
                         div()

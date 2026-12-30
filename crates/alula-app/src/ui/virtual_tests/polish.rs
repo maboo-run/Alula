@@ -40,6 +40,9 @@ fn project_guide_and_navigation_groups_fit_resizes(cx: &mut TestAppContext) {
                 .unwrap_or_else(|| panic!("missing {id}"))
         });
         assert!(logo.bottom() <= quick.top() && quick.bottom() <= search.top());
+        for action in [quick, search, git] {
+            assert_eq!(action.size.height, px(34.));
+        }
         assert!(search.right() <= git.left() && git.right() < px(width));
         assert!(
             declaration.top() >= search.bottom() && declaration.bottom() <= implementation.top()

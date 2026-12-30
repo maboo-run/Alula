@@ -7,12 +7,33 @@ use alula_view::Transition;
 
 #[derive(Default)]
 pub(super) struct Terminals {
+    pub(super) visible: bool,
+    pub(super) maximized: bool,
     tabs: Vec<Entity<TerminalView>>,
     scroll: ScrollHandle,
     shell: String,
     active: usize,
 }
 impl Terminals {
+    pub(super) fn push(&mut self, view: Entity<TerminalView>, shell: impl FnOnce() -> String) {
+        if self.tabs.is_empty() {
+            self.shell = shell();
+        }
+        self.active = self.tabs.len();
+        self.tabs.push(view);
+        self.scroll.scroll_to_item(self.active);
+        self.visible = true;
+    }
+
+    pub(super) fn running(&self, cx: &App) -> bool {
+        self.tabs.iter().any(|t| t.read(cx).is_active())
+    }
+
+    pub(super) fn focused(&self, w: &Window, cx: &App) -> bool {
+        self.as_ref()
+            .is_some_and(|t| t.read(cx).focus_handle(cx).is_focused(w))
+    }
+
     pub fn as_ref(&self) -> Option<&Entity<TerminalView>> {
         self.tabs.get(self.active)
     }
@@ -36,6 +57,9 @@ pub(super) struct Motion {
     terminal_fraction: f32,
     terminal_size: [f32; 2],
     sidebar: Transition,
+    right_tabs: Transition,
+    reader_expanded: bool,
+    pub right_tabs_fraction: f32,
     visible: bool,
     pub fraction: f32,
     last: Instant,
@@ -53,6 +77,9 @@ impl Motion {
             tab: None,
             tab_position: 0.,
             sidebar: Transition::new(visible, 190.),
+            right_tabs: Transition::new(true, 190.),
+            reader_expanded: false,
+            right_tabs_fraction: 1.,
             terminal: Transition::new(false, 185.),
             terminal_open: false,
             terminal_fraction: 0.,
@@ -97,12 +124,17 @@ impl Motion {
             slide.from + (target - slide.from) * alula_view::reveal(phase) as f32
         };
     }
-    pub fn terminal_frame(&mut self, open: bool, reduced: bool, w: &Window) {
-        let dt = if self.terminal_open == open {
-            self.last.elapsed().as_secs_f64() * 1000.
-        } else {
+    // A newly requested transition starts at the last painted position.
+    fn frame_ms(&self, now: Instant, changed: bool) -> f64 {
+        if changed {
             0.
-        };
+        } else {
+            now.duration_since(self.last).as_secs_f64() * 1000.
+        }
+    }
+
+    pub fn terminal_frame(&mut self, open: bool, reduced: bool, now: Instant, w: &Window) {
+        let dt = self.frame_ms(now, self.terminal_open != open);
         self.terminal_open = open;
         self.terminal_fraction = self.terminal.advance(open, dt, reduced);
         if self.terminal.running() {
@@ -117,11 +149,7 @@ impl Motion {
         self.diff_row = row;
     }
     pub(super) fn sidebar_frame(&mut self, visible: bool, reduced: bool, now: Instant, w: &Window) {
-        let dt = if self.visible == visible {
-            now.duration_since(self.last).as_secs_f64() * 1000.
-        } else {
-            0.
-        };
+        let dt = self.frame_ms(now, self.visible != visible);
         self.last = now;
         self.visible = visible;
         self.fraction = self.sidebar.advance(visible, dt, reduced);
@@ -130,9 +158,24 @@ impl Motion {
         }
     }
 
-    pub fn frame(&mut self, visible: bool, reduced: bool, w: &Window) {
-        let now = Instant::now();
+    pub fn frame(
+        &mut self,
+        visible: bool,
+        expanded: bool,
+        reduced: bool,
+        now: Instant,
+        w: &Window,
+    ) {
+        // Expanding the reader hides both sides. Toggling the project tree
+        // alone must leave the right dock and its hover rail in place.
+        let dt = self.frame_ms(now, self.reader_expanded != expanded);
+        self.reader_expanded = expanded;
+        self.right_tabs_fraction = self.right_tabs.advance(!expanded, dt, reduced);
+        if self.right_tabs.running() {
+            w.request_animation_frame();
+        }
         self.sidebar_frame(visible, reduced, now, w);
+        let now = Instant::now();
         let phase = |start: &mut Option<Instant>, ms: f64| {
             if let Some(t) = *start {
                 let x = now.duration_since(t).as_secs_f64() * 1000. / ms;
@@ -277,63 +320,124 @@ impl Workspace {
         })
     }
 
-    pub(super) fn new_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(root) = self.root.as_ref() else {
-            return;
-        };
-        match TerminalView::new(root, w, cx) {
-            Ok(t) => {
-                self.terminal.active = self.terminal.tabs.len();
-                if self.terminal.tabs.is_empty() {
-                    self.terminal.shell = alula_platform::detect_shell()
-                        .ok()
-                        .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
-                        .unwrap_or_else(|| tr("终端").into());
-                }
-                self.terminal.tabs.push(t);
-                self.terminal.scroll.scroll_to_item(self.terminal.active);
-                self.terminal_visible = true;
-            }
-            Err(e) => self.status = e.to_string(),
-        }
-        cx.notify();
-    }
-    fn remove_terminal(
-        &mut self,
-        tab: &Entity<TerminalView>,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(i) = self.terminal.tabs.iter().position(|t| t == tab) else {
-            return;
-        };
-        self.terminal.tabs.remove(i);
-        self.terminal.active = (self.terminal.active - usize::from(i < self.terminal.active))
-            .min(self.terminal.tabs.len().saturating_sub(1));
-        if let Some(t) = self.terminal.as_ref() {
-            t.read(cx).focus_handle(cx).focus(w);
-        } else {
-            self.terminal_maximized = false;
-            self.terminal_visible = false;
-            self.focus.focus(w);
-        }
-        cx.notify()
-    }
     pub(super) fn with_terminal(
         &self,
         body: AnyElement,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(view) = self
-            .terminal
-            .as_ref()
-            .filter(|_| self.motion.terminal_fraction > 0. && !self.reading_expanded)
-        else {
+        if self.reading_expanded {
+            return body;
+        }
+        self.motion.with_terminal(
+            &self.terminal,
+            body,
+            self.settings.terminal_right,
+            window,
+            cx,
+        )
+    }
+
+    pub(super) fn toggle_terminal_dock(&mut self, cx: &mut Context<Self>) {
+        self.settings.terminal_right = !self.settings.terminal_right;
+        self.save_settings();
+        cx.notify();
+    }
+}
+
+// Bind every event to the entity that owns the tabs, including callbacks
+// delivered after a project switch. A browser never addresses a local PTY.
+pub(super) trait TerminalHost: Sized + 'static {
+    fn terminal_layout(&mut self) -> (&mut Terminals, &mut Motion);
+    fn new_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>);
+    fn focus_content(&mut self, w: &mut Window, cx: &mut Context<Self>);
+    fn change_dock(&mut self, cx: &mut Context<Self>);
+    fn new_terminal_hint() -> &'static str;
+
+    fn toggle_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let (tabs, _) = self.terminal_layout();
+        tabs.maximized = false;
+        if let Some(view) = tabs.as_ref().cloned() {
+            tabs.visible = !tabs.visible;
+            if tabs.visible {
+                view.read(cx).focus_handle(cx).focus(w)
+            } else {
+                self.focus_content(w, cx)
+            }
+            cx.notify();
+        } else {
+            self.new_terminal(w, cx);
+        }
+    }
+
+    fn remove_terminal(
+        &mut self,
+        tab: &Entity<TerminalView>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (tabs, _) = self.terminal_layout();
+        let Some(i) = tabs.tabs.iter().position(|t| t == tab) else {
+            return;
+        };
+        tabs.tabs.remove(i);
+        tabs.active =
+            (tabs.active - usize::from(i < tabs.active)).min(tabs.tabs.len().saturating_sub(1));
+        if let Some(t) = tabs.as_ref() {
+            tabs.scroll.scroll_to_item(tabs.active);
+            t.read(cx).focus_handle(cx).focus(w);
+        } else {
+            tabs.maximized = false;
+            tabs.visible = false;
+            self.focus_content(w, cx);
+        }
+        cx.notify()
+    }
+}
+
+impl TerminalHost for Workspace {
+    fn terminal_layout(&mut self) -> (&mut Terminals, &mut Motion) {
+        (&mut self.terminal, &mut self.motion)
+    }
+    fn focus_content(&mut self, w: &mut Window, _: &mut Context<Self>) {
+        self.focus.focus(w);
+    }
+    fn change_dock(&mut self, cx: &mut Context<Self>) {
+        self.toggle_terminal_dock(cx);
+    }
+    fn new_terminal_hint() -> &'static str {
+        tr("在当前项目新建终端")
+    }
+    fn new_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root.as_ref() else {
+            return;
+        };
+        match TerminalView::new(root, w, cx) {
+            Ok(view) => self.terminal.push(view, || {
+                alula_platform::detect_shell()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
+                    .unwrap_or_else(|| tr("终端").into())
+            }),
+            Err(e) => self.status = e.to_string(),
+        }
+        cx.notify();
+    }
+}
+
+impl Motion {
+    pub(super) fn with_terminal<T: TerminalHost>(
+        &self,
+        tabs: &Terminals,
+        body: AnyElement,
+        right: bool,
+        window: &Window,
+        cx: &mut Context<T>,
+    ) -> AnyElement {
+        let Some(view) = tabs.as_ref().filter(|_| self.terminal_fraction > 0.) else {
             return body;
         };
-        let right = self.settings.terminal_right;
-        let shell = &self.terminal.shell;
+        let shell = &tabs.shell;
         let terminal = div()
             .size_full()
             .flex()
@@ -351,13 +455,13 @@ impl Workspace {
                     .child(
                         div()
                             .id("terminal-tabs")
-                            .track_scroll(&self.terminal.scroll)
+                            .track_scroll(&tabs.scroll)
                             .flex()
                             .min_w_0()
                             .overflow_x_scroll()
                             .items_center()
                             .gap_1()
-                            .children(self.terminal.tabs.iter().enumerate().map(|(i, tab)| {
+                            .children(tabs.tabs.iter().enumerate().map(|(i, tab)| {
                                 let tab = tab.clone();
                                 let title = format!(
                                     "{shell} {}{}",
@@ -368,31 +472,28 @@ impl Workspace {
                                         tr(" · 已退出")
                                     }
                                 );
-                                tabs::strip_tab(
-                                    ("select-terminal", i),
-                                    i == self.terminal.active,
-                                    cx,
-                                )
-                                .child(div().px_2().child(title))
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    if let Some(t) = s.terminal.tabs.get(i) {
-                                        s.terminal.active = i;
-                                        t.read(cx).focus_handle(cx).focus(w);
-                                        cx.notify();
-                                    }
-                                }))
-                                .child(
-                                    Button::new(("close-terminal", i))
-                                        .debug_selector(|| format!("close-terminal-{i}"))
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(IconName::Close)
-                                        .tooltip(tr("关闭终端"))
-                                        .on_click(cx.listener(move |s, _, w, cx| {
-                                            cx.stop_propagation();
-                                            s.remove_terminal(&tab, w, cx)
-                                        })),
-                                )
+                                tabs::strip_tab(("select-terminal", i), i == tabs.active, cx)
+                                    .child(div().px_2().child(title))
+                                    .on_click(cx.listener(move |s, _, w, cx| {
+                                        let (tabs, _) = s.terminal_layout();
+                                        if let Some(t) = tabs.tabs.get(i) {
+                                            tabs.active = i;
+                                            t.read(cx).focus_handle(cx).focus(w);
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child(
+                                        Button::new(("close-terminal", i))
+                                            .debug_selector(|| format!("close-terminal-{i}"))
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(IconName::Close)
+                                            .tooltip(tr("关闭终端"))
+                                            .on_click(cx.listener(move |s, _, w, cx| {
+                                                cx.stop_propagation();
+                                                s.remove_terminal(&tab, w, cx)
+                                            })),
+                                    )
                             })),
                     )
                     .child(
@@ -401,12 +502,13 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::Plus)
-                            .tooltip(tr("在当前项目新建终端"))
+                            .tooltip(T::new_terminal_hint())
                             .on_click(cx.listener(|s, _, w, cx| s.new_terminal(w, cx))),
                     )
                     .child(div().flex_1())
                     .child(
                         Button::new("terminal-dock")
+                            .debug_selector(|| "terminal-dock".into())
                             .small()
                             .ghost()
                             .icon(if right {
@@ -420,42 +522,49 @@ impl Workspace {
                                 tr("停靠到右侧")
                             })
                             .on_click(cx.listener(|s, _, _, cx| {
-                                s.terminal_maximized = false;
-                                s.settings.terminal_right = !s.settings.terminal_right;
-                                s.save_settings();
+                                s.terminal_layout().0.maximized = false;
+                                s.change_dock(cx);
                                 cx.notify()
                             })),
                     )
                     .child(
                         Button::new("terminal-fit")
+                            .debug_selector(|| "terminal-fit".into())
                             .small()
                             .ghost()
-                            .icon(if self.terminal_maximized {
+                            .icon(if tabs.maximized {
                                 IconName::Minimize
                             } else {
                                 IconName::Maximize
                             })
                             .tooltip(tr("展开或还原终端"))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.terminal_maximized = !s.terminal_maximized;
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                let (tabs, _) = s.terminal_layout();
+                                tabs.maximized = !tabs.maximized;
+                                if tabs.maximized
+                                    && let Some(view) = tabs.as_ref()
+                                {
+                                    view.read(cx).focus_handle(cx).focus(w);
+                                }
                                 cx.notify()
                             })),
                     )
                     .child(
                         Button::new("terminal-hide")
+                            .debug_selector(|| "terminal-hide".into())
                             .small()
                             .ghost()
                             .icon(IconName::ChevronDown)
                             .tooltip(tr("收起终端，保留当前会话"))
-                            .on_click(cx.listener(|s, _, w, cx| s.toggle_terminal(w, cx))),
+                            .on_click(cx.listener(|s, _, w, cx| s.toggle_panel(w, cx))),
                     ),
             )
             .child(div().flex_1().min_h_0().child(view.clone()));
-        if self.terminal_maximized {
+        if tabs.maximized {
             return terminal.into_any_element();
         }
-        let fraction = self.motion.terminal_fraction;
-        let size = self.motion.terminal_size[usize::from(right)];
+        let fraction = self.terminal_fraction;
+        let size = self.terminal_size[usize::from(right)];
         if fraction < 1. {
             // Clip the full-sized terminal during the transition to keep PTY dimensions stable.
             let dimension = |d: Div, n: f32| {
@@ -495,7 +604,7 @@ impl Workspace {
             .on_resize(move |state, _, cx| {
                 if let Some(n) = state.read(cx).sizes().get(1).copied() {
                     let _ = view.update(cx, |s, _| {
-                        s.motion.terminal_size[usize::from(right)] = n.into()
+                        s.terminal_layout().1.terminal_size[usize::from(right)] = n.into()
                     });
                 }
             })

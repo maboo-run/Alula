@@ -827,7 +827,8 @@ fn welcome_aligns_names_and_paths_and_keeps_actions_reachable(cx: &mut TestAppCo
     let title = win.debug_bounds("start-title").expect("title beside icon");
     assert!(logo.right() < title.left() && logo.bottom() <= open.top());
     assert!(logo.size.width <= px(60.) && title.center().y < logo.bottom());
-    assert!(open.size.width >= px(340.) && open.size.height >= px(36.));
+    assert!(open.size.width >= px(340.));
+    assert_eq!(open.size.height, px(32.));
     win.simulate_click(
         point(open.left() - px(12.), open.center().y),
         Modifiers::default(),

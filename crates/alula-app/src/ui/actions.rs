@@ -683,16 +683,14 @@ impl Workspace {
                             .justify_end()
                             .gap_2()
                             .child(
-                                Button::new("cancel-dialog")
-                                    .small()
+                                text_button("cancel-dialog")
                                     .disabled(submitting)
                                     .debug_selector(|| "cancel-dialog".into())
                                     .label(tr("取消"))
                                     .on_click(cx.listener(|s, _, w, cx| s.close_dialog(w, cx))),
                             )
                             .child(
-                                Button::new("submit-dialog")
-                                    .small()
+                                text_button("submit-dialog")
                                     .debug_selector(|| "submit-dialog".into())
                                     .label(if submitting {
                                         tr("提交中…")
@@ -725,17 +723,22 @@ impl Workspace {
             .into_any_element()
     }
     pub(super) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.terminal_maximized = false;
-        if let Some(view) = self.terminal.as_ref() {
-            self.terminal_visible = !self.terminal_visible;
-            if self.terminal_visible {
-                view.read(cx).focus_handle(cx).focus(window)
-            } else {
-                self.focus.focus(window)
+        if self.ssh_settings.is_some() {
+            if self.dialog != Dialog::None
+                || self.overlay != Overlay::None
+                || self.recording_action.is_some()
+                || prompt::active(window, cx).is_some()
+            {
+                return;
+            }
+            self.leave_settings(window, cx);
+        }
+        if let Some(browser) = self.current_ssh() {
+            if self.overlay == Overlay::None && prompt::active(window, cx).is_none() {
+                browser.update(cx, |b, cx| b.toggle_terminal(window, cx));
             }
         } else {
-            self.new_terminal(window, cx);
+            self.toggle_panel(window, cx);
         }
-        cx.notify();
     }
 }

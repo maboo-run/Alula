@@ -7,6 +7,7 @@ mod bookmarks;
 mod branches;
 mod breadcrumbs;
 mod candidates;
+mod changelog;
 mod code_tokens;
 mod colors;
 mod commit_branches;
@@ -63,6 +64,7 @@ mod workspace_state;
 mod worktrees;
 use crate::tabs::Open as TabOpen;
 use alula_code::navigation;
+use motion::TerminalHost;
 use workbench::Overlay;
 mod live_markdown;
 mod markdown_export;
@@ -82,7 +84,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use gpui_component::{
     ActiveTheme, Disableable, IconName, Selectable, Sizable, Theme, ThemeMode,
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonRounded, ButtonVariants},
     checkbox::Checkbox,
     input::{Input, InputEvent, InputState, Position},
     menu::{DropdownMenu, PopupMenuItem},
@@ -263,6 +265,7 @@ type TestPicker = Box<dyn FnOnce(PathPromptOptions) -> anyhow::Result<Option<Vec
 pub struct Workspace {
     ssh: Vec<Entity<ssh::Browser>>,
     active_ssh: Option<usize>,
+    ssh_settings: Option<ssh::SettingsOrigin>,
     ssh_tabs_scroll: ScrollHandle,
     focus: FocusHandle,
     root: Option<PathBuf>,
@@ -323,6 +326,7 @@ pub struct Workspace {
     settings_save_error: Option<String>,
     about_started: Instant,
     updates: updates::State,
+    changelog: changelog::State,
     settings_query: Entity<InputState>,
     number_field: Entity<InputState>,
     number_setting: Option<&'static str>,
@@ -398,8 +402,6 @@ pub struct Workspace {
     branch_groups: [bool; 3],
     ref_menus: branches::RefMenus,
     branch_scroll: UniformListScrollHandle,
-    terminal_visible: bool,
-    terminal_maximized: bool,
     motion: motion::Motion,
     transfer_motion: motion::Motion,
     caret: usize,
@@ -714,6 +716,7 @@ impl Workspace {
         let mut this = Self {
             ssh: Vec::new(),
             active_ssh: None,
+            ssh_settings: None,
             ssh_tabs_scroll: ScrollHandle::new(),
             go,
             server,
@@ -774,6 +777,7 @@ impl Workspace {
             settings_save_error: None,
             about_started: cx.background_executor().now(),
             updates: Default::default(),
+            changelog: Default::default(),
             settings_query,
             number_field,
             number_setting: None,
@@ -828,7 +832,7 @@ impl Workspace {
             diff_ready,
             pending_reviews: vec![],
             busy: false,
-            status: error.unwrap_or_else(|| "Open a repository to begin".into()),
+            status: error.unwrap_or_else(|| tr("未打开项目").into()),
             log: vec![],
             toast: None,
             feedback: None,
@@ -836,7 +840,6 @@ impl Workspace {
             motion: motion::Motion::new(!settings.sidebar_collapsed),
             transfer_motion: motion::Motion::new(!settings.transfer_sidebar_collapsed),
             caret: 0,
-            terminal_maximized: false,
             settings,
             settings_store,
             terminal: Default::default(),
@@ -853,7 +856,6 @@ impl Workspace {
             branch_groups: [true; 3],
             ref_menus: Default::default(),
             branch_scroll: UniformListScrollHandle::new(),
-            terminal_visible: false,
             projects: vec![],
             tab_move: None,
             right_tabs: Default::default(),
@@ -945,7 +947,9 @@ impl Workspace {
                 } else {
                     let _ = weak_keys.update(cx, |s, cx| {
                         s.clear_symbol_hover(cx);
-                        if s.active_ssh.is_some() {
+                        if s.changelog.active() {
+                            s.changelog_key(event, window, cx)
+                        } else if s.current_ssh().is_some() {
                             s.ssh_key(event, window, cx)
                         } else {
                             s.shortcut_key(event, window, cx)
@@ -1147,7 +1151,9 @@ impl Workspace {
             if self.page != Page::Settings {
                 self.settings_return_page = self.page;
             }
-            self.terminal_maximized = false;
+            if self.ssh_settings.is_none() {
+                self.terminal.maximized = false;
+            }
             if self.settings_section == settings::Section::Languages {
                 self.detect_tools(cx);
             }
@@ -1301,7 +1307,10 @@ impl Workspace {
 }
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.active_ssh.is_some() {
+        if self.changelog.active() {
+            return self.changelog_view(window, cx);
+        }
+        if self.current_ssh().is_some() {
             return self.ssh_view(window, cx);
         }
         if self.is_diff_view() && self.preview_left.is_none() {
@@ -1323,32 +1332,39 @@ impl Render for Workspace {
         }
         let reduced = self.reduced_motion();
         self.tab_drag_frame(reduced, window, cx);
+        let now = cx.background_executor().now();
         if self.overlay == Overlay::Transfer {
-            self.transfer_motion
-                .frame(!self.settings.transfer_sidebar_collapsed, reduced, window);
+            self.transfer_motion.sidebar_frame(
+                !self.settings.transfer_sidebar_collapsed,
+                reduced,
+                now,
+                window,
+            );
         }
         let sidebar_visible = self.sidebar_visible();
         self.update_bookmark_previews(sidebar_visible, cx);
-        self.motion.tab_frame(
-            self.sidebar_tab(),
-            reduced || !sidebar_visible,
-            cx.background_executor().now(),
-            window,
-        );
+        self.motion
+            .tab_frame(self.sidebar_tab(), reduced || !sidebar_visible, now, window);
         self.motion.terminal_frame(
-            self.terminal_visible && self.terminal.is_some() && !self.reading_expanded,
+            self.terminal.visible && self.terminal.is_some() && !self.reading_expanded,
             reduced,
+            now,
             window,
         );
         self.drawers
             .frame(self.history_visible(), &self.settings, reduced, window, cx);
-        self.motion.frame(sidebar_visible, reduced, window);
+        self.motion
+            .frame(sidebar_visible, self.reading_expanded, reduced, now, window);
         self.right_tabs_frame(reduced, window, cx);
         let (git_sheet, git_dialog) =
             self.git_layers(reduced || self.page == Page::Settings, window, cx);
         if self.page == Page::Settings {
             let settings = self.settings_view(window, cx);
-            let content = self.with_terminal(settings, window, cx);
+            let content = if self.ssh_settings.is_some() {
+                settings
+            } else {
+                self.with_terminal(settings, window, cx)
+            };
             return div()
                 .flex()
                 .flex_col()
@@ -1370,9 +1386,11 @@ impl Render for Workspace {
                 .on_action(cx.listener(|s, _: &OpenSsh, w, cx| s.open_ssh(w, cx)))
                 .on_action(cx.listener(|s, _: &OpenRepository, w, cx| s.choose_repository(w, cx)))
                 .on_action(cx.listener(|s, _: &OpenPath, w, cx| s.show_path_dialog(w, cx)))
-                .on_action(cx.listener(|s, _: &QuickOpen, w, cx| s.show_quick_open(w, cx)))
+                .when(self.ssh_settings.is_none(), |d| {
+                    d.on_action(cx.listener(|s, _: &QuickOpen, w, cx| s.show_quick_open(w, cx)))
+                        .on_action(cx.listener(|s, _: &Refresh, _, cx| s.refresh(cx)))
+                })
                 .on_action(cx.listener(|_, _: &ShowSettings, _, _| {}))
-                .on_action(cx.listener(|s, _: &Refresh, _, cx| s.refresh(cx)))
                 .on_action(cx.listener(|s, _: &ToggleTerminal, w, cx| s.toggle_terminal(w, cx)))
                 .relative()
                 .child(self.toolbar(window, cx))
@@ -1627,6 +1645,7 @@ impl Drop for Workspace {
 impl Workspace {
     fn stop_tasks(&mut self, window: &Window, cx: &App) {
         self.active_ssh = None;
+        self.ssh_settings = None;
         self.ssh.clear();
         if self.settings.restore_window {
             let bounds = window.window_bounds().get_bounds();
@@ -1652,7 +1671,7 @@ impl Workspace {
         self.has_any_edits(cx) || self.ssh_needs_confirmation(cx)
     }
     fn ssh_needs_confirmation(&self, cx: &App) -> bool {
-        self.ssh.iter().any(|b| b.read(cx).needs_confirmation())
+        self.ssh.iter().any(|b| b.read(cx).needs_confirmation(cx))
     }
 
     fn confirm_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1694,6 +1713,21 @@ impl Workspace {
     }
 }
 
+// Keep label size and padding relative to the UI font. Icon-only buttons
+// retain their own hit areas, independent of the text button styles.
+fn text_button(id: impl Into<ElementId>) -> Button {
+    Button::new(id)
+        .xsmall()
+        .rounded(ButtonRounded::Small)
+        .h(rems(1.375))
+        .min_h(px(20.))
+        .px_2()
+}
+
+fn action_button(id: impl Into<ElementId>) -> Button {
+    text_button(id).h_6().min_h(px(24.))
+}
+
 fn popover_card(cx: &App) -> Div {
     use gpui_component::StyledExt;
     div().popover_style(cx)
@@ -1712,14 +1746,13 @@ fn ssh_host_icon() -> gpui_component::Icon {
 }
 impl Workspace {
     fn return_button(&self, cx: &mut Context<Self>) -> Button {
-        Button::new("return-main")
+        text_button("return-main")
             .debug_selector(|| "return-main".into())
             .label(if self.return_page == Page::Changes {
                 tr("←  返回改动")
             } else {
                 tr("←  返回代码")
             })
-            .small()
             .ghost()
             .on_click(cx.listener(|s, _, _, cx| s.nav(s.return_page, cx)))
     }

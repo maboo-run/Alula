@@ -396,7 +396,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .text_lg()
+                    .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
@@ -509,9 +509,8 @@ impl Workspace {
                             }),
                     )
                     .child(
-                        Button::new("transfer-check")
+                        text_button("transfer-check")
                             .debug_selector(|| "transfer-check".into())
-                            .small()
                             .ghost()
                             .icon(refresh_icon())
                             .label(tr("刷新"))
@@ -557,7 +556,7 @@ impl Workspace {
                     )
                     .when(!state.applying, |d| {
                         d.child(
-                            Button::new("transfer-cancel")
+                            action_button("transfer-cancel")
                                 .debug_selector(|| "transfer-cancel".into())
                                 .ghost()
                                 .label(tr("取消"))
@@ -565,7 +564,7 @@ impl Workspace {
                         )
                     })
                     .child(
-                        Button::new("transfer-apply")
+                        action_button("transfer-apply")
                             .debug_selector(|| "transfer-apply".into())
                             .primary()
                             .label(if state.applying {
@@ -769,8 +768,7 @@ impl Workspace {
                     .p_1()
                     .bg(cx.theme().muted)
                     .child(
-                        Button::new("transfer-back")
-                            .small()
+                        text_button("transfer-back")
                             .ghost()
                             .icon(IconName::ArrowLeft)
                             .label(tr("文件列表"))
@@ -783,8 +781,7 @@ impl Workspace {
                     )
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .child(
-                        Button::new("transfer-layout")
-                            .small()
+                        text_button("transfer-layout")
                             .ghost()
                             .label(if state.display.unified {
                                 tr("单栏")

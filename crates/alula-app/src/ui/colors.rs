@@ -323,8 +323,7 @@ impl Workspace {
                     .gap_2()
                     .when(!terminal, |d| {
                         d.child(
-                            Button::new("color-language")
-                                .small()
+                            text_button("color-language")
                                 .icon(IconName::ChevronsUpDown)
                                 .label(if self.color_scope == "global" {
                                     tr("全局默认")
@@ -357,9 +356,8 @@ impl Workspace {
                     })
                     .child(self.theme_picker(theme_picker::Picker::Colors(scope), cx))
                     .child(
-                        Button::new("save-scheme")
+                        text_button("save-scheme")
                             .debug_selector(|| "save-scheme".into())
-                            .small()
                             .label(tr("另存为…"))
                             .tooltip(tr("将当前颜色保存为新方案"))
                             .on_click(
@@ -368,18 +366,16 @@ impl Workspace {
                     )
                     .child(div().flex_1())
                     .child(
-                        Button::new("import-icls")
+                        text_button("import-icls")
                             .debug_selector(|| "import-icls".into())
-                            .small()
                             .label(tr("导入 JetBrains 配色…"))
                             .on_click(
                                 cx.listener(move |s, _, w, cx| s.import_colors(scope, w, cx)),
                             ),
                     )
                     .child(
-                        Button::new("reset-palette")
+                        text_button("reset-palette")
                             .debug_selector(|| "reset-palette".into())
-                            .small()
                             .label(if !terminal && self.color_scope != "global" {
                                 tr("恢复全局继承")
                             } else {
@@ -441,9 +437,8 @@ impl Workspace {
                             .child(Input::new(&self.color_input).small()),
                     )
                     .child(
-                        Button::new("save-color")
+                        text_button("save-color")
                             .debug_selector(|| "apply-color".into())
-                            .small()
                             .label(tr("应用颜色"))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 if let Some(value) = parse_hex(&s.color_input.read(cx).value()) {

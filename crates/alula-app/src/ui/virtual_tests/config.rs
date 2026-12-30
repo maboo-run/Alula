@@ -24,6 +24,111 @@ pub(super) fn configured_workspace(
 }
 
 #[gpui::test]
+fn about_changelog_opens_in_app_and_github_in_browser(cx: &mut TestAppContext) {
+    let (view, win) = workspace(cx);
+    win.simulate_resize(size(px(1000.), px(640.)));
+    win.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            s.settings.ui_size = 19;
+            s.apply_theme(w, cx);
+        })
+    });
+    win.simulate_keystrokes("cmd-,");
+    for query in [
+        alula_platform::i18n::tr("更新日志"),
+        "GitHub",
+        "maboorun/alula",
+    ] {
+        win.simulate_keystrokes("cmd-f");
+        win.simulate_input(query);
+        win.run_until_parked();
+        click(win, "find-about");
+        win.update(|_, cx| assert!(view.read(cx).settings_query.read(cx).value().is_empty()));
+    }
+    let [check, automatic, github, changelog, license] = [
+        "check-updates",
+        "auto-check-updates",
+        "about-github",
+        "about-changelog",
+        "about-license",
+    ]
+    .map(|id| win.debug_bounds(id).unwrap());
+    let card = win.debug_bounds("about-details").unwrap();
+    assert!(check.bottom() <= automatic.top() && license.bottom() <= card.bottom());
+    assert!(card.bottom() <= win.debug_bounds("settings-content").unwrap().bottom());
+    assert!(automatic.bottom() <= github.top() && github.bottom() < changelog.top());
+    assert!(changelog.bottom() <= license.top());
+    assert_eq!(github.right(), changelog.right());
+    assert!(github.size.width > changelog.size.width);
+    for link in [github, changelog] {
+        assert!(link.left() >= license.left() && link.right() <= license.right());
+        assert!(link.size.width < card.size.width / 3.);
+    }
+    click(win, "about-changelog");
+    poll_until(&view, win, |s| s.changelog.selected().is_some());
+    win.update(|_, cx| {
+        let log = &view.read(cx).changelog;
+        assert!(log.active() && log.is_open());
+        assert_eq!(log.selected(), Some("0.4.9"));
+    });
+    let versions = win.debug_bounds("changelog-version-list").unwrap();
+    assert!(versions.right() <= win.debug_bounds("changelog-detail").unwrap().left());
+    assert!(win.debug_bounds("changelog-refresh").is_some());
+    click(win, "changelog-version-1");
+    win.update(|_, cx| assert_eq!(view.read(cx).changelog.selected(), Some("0.4.8")));
+    click(win, "changelog-close");
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(!s.changelog.is_open() && s.page == Page::Settings);
+        assert_eq!(s.settings_section, crate::ui::settings::Section::About);
+    });
+    assert!(win.opened_url().is_none());
+    click(win, "about-github");
+    win.run_until_parked();
+    assert_eq!(
+        win.opened_url().as_deref(),
+        Some("https://github.com/maboo-run/Alula")
+    );
+    assert!(win.debug_bounds("update-notice").is_none());
+    assert!(!win.did_prompt_for_new_path());
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(!s.updates.busy() && !s.settings.auto_check_updates);
+    });
+}
+
+#[gpui::test]
+fn changelog_tab_keeps_version_and_returns_to_ssh_on_close(cx: &mut TestAppContext) {
+    let (view, win) = workspace(cx);
+    win.dispatch_action(crate::ui::OpenSsh);
+    let ssh = win.update(|_, cx| view.read(cx).current_ssh().unwrap().clone());
+    click(win, "settings");
+    click(win, "settings-about");
+    click(win, "about-changelog");
+    poll_until(&view, win, |s| s.changelog.selected().is_some());
+    click(win, "changelog-version-1");
+    click(win, "ssh-project-tab-0");
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(!s.changelog.active() && s.changelog.is_open());
+        assert_eq!(s.current_ssh(), Some(&ssh));
+    });
+    click(win, "changelog-tab");
+    win.update(|_, cx| {
+        let log = &view.read(cx).changelog;
+        assert!(log.active());
+        assert_eq!(log.selected(), Some("0.4.8"));
+    });
+    win.simulate_keystrokes("cmd-w");
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(!s.changelog.is_open());
+        assert_eq!(s.current_ssh(), Some(&ssh));
+    });
+    assert!(win.opened_url().is_none());
+}
+
+#[gpui::test]
 fn about_updates_manual_check_and_saved_opt_in(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let store = alula_platform::SettingsStore::new(dir.path().join("settings.json"));
@@ -1803,4 +1908,51 @@ fn settings_search_includes_visible_choice_labels(cx: &mut TestAppContext) {
     win.update(|_, cx| assert!(view.read(cx).settings.wrap_tabs));
     win.simulate_keystrokes("escape escape");
     win.update(|_, cx| assert!(view.read(cx).page != Page::Settings));
+}
+
+#[gpui::test]
+fn changelog_sidebar_and_navigation_preserve_the_local_draft(cx: &mut TestAppContext) {
+    let (view, win) = workspace(cx);
+    let _repo = test_repo(&view, win);
+    click(win, "file-0");
+    poll_until(&view, win, |s| s.content_loaded);
+    click(win, "source-lock");
+    win.simulate_input("draft ");
+    poll_until(&view, win, |s| s.tools.modified);
+    let before = win.update(|_, cx| view.read(cx).reader.read(cx).value());
+    win.simulate_keystrokes("cmd-,");
+    click(win, "settings-about");
+    click(win, "about-changelog");
+    poll_until(&view, win, |s| s.changelog.selected().is_some());
+    let width = |win: &mut gpui::VisualTestContext, ms| {
+        win.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        win.update(|w, _| w.refresh());
+        win.run_until_parked();
+        win.debug_bounds("changelog-detail").unwrap().left()
+    };
+    win.update(|_, cx| view.update(cx, |s, _| s.settings.reduced_motion = false));
+    let full = width(win, 0);
+    click(win, "sidebar-toggle");
+    let closing = width(win, 70);
+    assert!(px(0.) < closing && closing < full);
+    assert_eq!(width(win, 240), px(0.));
+    win.simulate_keystrokes("cmd-1");
+    let opening = width(win, 70);
+    assert!(px(0.) < opening && opening < full);
+    assert_eq!(width(win, 240), full);
+    win.update(|_, cx| view.update(cx, |s, _| s.settings.reduced_motion = true));
+    click(win, "sidebar-toggle");
+    assert_eq!(width(win, 0), px(0.));
+    click(win, "project-label-0");
+    click(win, "changelog-tab");
+    click(win, "changelog-refresh");
+    click(win, "changelog-close");
+    win.run_until_parked();
+    win.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.page == Page::Code && s.tools.editing && s.tools.modified);
+        assert_eq!(s.reader.read(cx).value(), before);
+        assert_eq!(s.reader.read(cx).cursor(), "draft ".len());
+    });
 }

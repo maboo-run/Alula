@@ -10,6 +10,7 @@ pub(super) struct Reading {
     pub hover: Option<symbol_hover::Hover>,
     pub sources: HashMap<PathBuf, SourceId>,
     pub tabs: crate::tabs::Tabs,
+    pub tab_layout: std::rc::Rc<std::cell::Cell<Option<tabs::ActiveTabLayout>>>,
     pub markdown_unwrapped: bool,
     pub tab_mode: TabOpen,
     pub tree_scroll: UniformListScrollHandle,
